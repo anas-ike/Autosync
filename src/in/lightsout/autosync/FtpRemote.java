@@ -137,13 +137,14 @@ public class FtpRemote implements Remote {
                 try{ readReply(); }catch(Exception ignored){} }
         };
     }
-    public void upload(String path,InputStream inStream,long size) throws Exception {
+    public boolean upload(String path,InputStream inStream,long size) throws Exception {
         mkdirs(Remote.parent(path));
         Socket d=dataSocket();
         int code=cmdCode("STOR "+abs(path));
         if(code>=400){ d.close(); throw new Exception("FTP STOR failed: "+code); }
         try(OutputStream o=d.getOutputStream()){ Http.copy(inStream,o); }
         d.close(); readReply();
+        return true;
     }
     public void mkdirs(String path) throws Exception {
         String cur="";
