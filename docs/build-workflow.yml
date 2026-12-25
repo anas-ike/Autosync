@@ -2,7 +2,15 @@ name: Build APK
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag'
+        required: true
+        default: 'v1.0.0'
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,3 +44,13 @@ jobs:
         with:
           name: LightsAutosync-APK
           path: dist/*.apk
+      - name: Publish APK to GitHub Releases
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/*.apk \
+            --title "Lights Autosync $TAG" \
+            --notes "Lights Autosync $TAG — lightweight Autosync clone. Target Android 17 (API 37), runs on Android 8.0+. Signed when keystore secrets are configured." \
+          || gh release upload "$TAG" dist/*.apk --clobber
