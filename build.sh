@@ -18,7 +18,7 @@ dl slf4j-api.jar https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/unsigned.apk -I "$AJAR" --manifest AndroidManifest.xml \
   --min-sdk-version 26 --target-sdk-version "$API" \
-  --version-code 3 --version-name 1.0.2 build/res.zip
+  --version-code 4 --version-name 1.0.3 build/res.zip
 find src -name '*.java' > build/sources.txt
 javac -encoding UTF-8 -source 17 -target 17 -cp "$AJAR:libs/jsch.jar:libs/jcifs-ng.jar:libs/slf4j-api.jar" \
   -d build/classes @build/sources.txt
@@ -27,7 +27,7 @@ javac -encoding UTF-8 -source 17 -target 17 -cp "$AJAR:libs/jsch.jar:libs/jcifs-
 cp build/unsigned.apk build/app.apk
 (cd build/dex && zip -q ../app.apk classes*.dex)
 "$BT/zipalign" -f 4 build/app.apk build/aligned.apk
-OUT="dist/LightsAutosync-1.0.2.apk"
+OUT="dist/LightsAutosync-1.0.3.apk"
 if [ -n "${KEYSTORE:-}" ]; then
   "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:${KS_PASS}" \
     --ks-key-alias "${KEY_ALIAS:-lights}" --key-pass "pass:${KEY_PASS:-$KS_PASS}" \
