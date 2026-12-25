@@ -8,6 +8,15 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 public class SyncEngine {
+    /** One sync at a time across manual, autosync and instant triggers. */
+    private static final java.util.concurrent.atomic.AtomicBoolean SYNCING=
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    public static boolean isSyncing(){ return SYNCING.get(); }
+    static String cleanMsg(Exception e){
+        String m=e.getMessage()==null?e.toString():e.getMessage();
+        m=m.replaceAll("(?s)<[^>]+>"," ").replaceAll("\\s+"," ").trim();
+        return m.length()>200?m.substring(0,200):m;
+    }
     public interface Progress {
         void onProgress(String msg);
         default void onDetail(int doneFiles,int totalFiles,long doneBytes,long totalBytes,String current){}
@@ -89,6 +98,15 @@ public class SyncEngine {
     }
 
     public Result syncAll(boolean manual) throws Exception {
+        if(!SYNCING.compareAndSet(false,true)){
+            log("Sync already running — duplicate trigger skipped");
+            say("Sync already running");
+            return new Result();
+        }
+        try{ return syncAllLocked(manual); }
+        finally{ SYNCING.set(false); }
+    }
+    private Result syncAllLocked(boolean manual) throws Exception {
         List<Models.Pair> pairs=store.pairs();
         Result total=new Result(); int enabled=0;
         long start=System.currentTimeMillis();
@@ -105,8 +123,8 @@ public class SyncEngine {
                 total.bytesUp+=r.bytesUp; total.bytesDown+=r.bytesDown;
             }catch(Exception e){
                 total.errors++;
-                errors.append(p.name.isEmpty()?"Folder pair":p.name).append(": ").append(e.getMessage()).append("\n");
-                log("ERROR "+p.name+": "+e.getMessage());
+                errors.append(p.name.isEmpty()?"Folder pair":p.name).append(": ").append(cleanMsg(e)).append("\n");
+                log("ERROR "+p.name+": "+cleanMsg(e));
             }
         }
         long end=System.currentTimeMillis();
@@ -376,27 +394,45 @@ public class SyncEngine {
             String root=Remote.norm(p.remotePath);
             int doneFiles=0; long doneBytes=0;
             reportProgress(plan,0,0,"");
+            long lastSnapSave=0;
             for(Action a:plan.actions){
                 String remotePath=Remote.join(root,a.rel.substring(1));
                 reportProgress(plan,doneFiles,doneBytes,a.rel);
-                try{
-                    switch(a.kind){
-                        case "upload":
-                            upload(local,a.ln,remote,remotePath,r);
-                            newSnap.put(a.rel,sig(a.ln.size,a.ln.mtime)); break;
-                        case "download":
-                            download(local,a.rel,remote,remotePath,a.size,r);
-                            newSnap.put(a.rel,sig(a.re.size,a.re.mtime)); break;
-                        case "deleteLocal":
-                            if(a.ln!=null) local.delete(a.ln);
-                            r.deletedLocal++; log("Deleted in device: "+a.rel); break;
-                        case "deleteRemote":
-                            remote.delete(remotePath,false);
-                            r.deletedRemote++; log("Deleted in cloud: "+a.rel); break;
+                Exception lastErr=null; boolean ok=false;
+                int maxAttempts=(a.kind.equals("upload")||a.kind.equals("download"))?3:1;
+                for(int attempt=1;attempt<=maxAttempts&&!ok;attempt++){
+                    try{
+                        switch(a.kind){
+                            case "upload":
+                                upload(local,a.ln,remote,remotePath,r);
+                                newSnap.put(a.rel,sig(a.ln.size,a.ln.mtime)); break;
+                            case "download":
+                                download(local,a.rel,remote,remotePath,a.size,r);
+                                newSnap.put(a.rel,sig(a.re.size,a.re.mtime)); break;
+                            case "deleteLocal":
+                                if(a.ln!=null) local.delete(a.ln);
+                                r.deletedLocal++; log("Deleted in device: "+a.rel); break;
+                            case "deleteRemote":
+                                remote.delete(remotePath,false);
+                                r.deletedRemote++; log("Deleted in cloud: "+a.rel); break;
+                        }
+                        ok=true;
+                    }catch(Exception e){
+                        lastErr=e;
+                        if(attempt<maxAttempts){
+                            log("Retry "+attempt+"/"+(maxAttempts-1)+" "+a.rel+": "+cleanMsg(e));
+                            try{ Thread.sleep(attempt==1?2000:6000); }catch(InterruptedException ie){ Thread.currentThread().interrupt(); break; }
+                        }
                     }
+                }
+                if(ok){
                     doneBytes+=a.size;
-                }catch(Exception e){
-                    r.errors++; log("ERROR "+a.rel+": "+e.getMessage());
+                    // Persist snapshot as we go: an interrupted sync must not
+                    // re-upload files that already succeeded.
+                    long nowMs=System.currentTimeMillis();
+                    if(nowMs-lastSnapSave>2000){ lastSnapSave=nowMs; store.saveSnapshot(p.id,newSnap); }
+                }else{
+                    r.errors++; log("ERROR "+a.rel+": "+cleanMsg(lastErr));
                     if(snap.has(a.rel)) newSnap.put(a.rel,snap.optString(a.rel));
                 }
                 doneFiles++;
@@ -418,8 +454,10 @@ public class SyncEngine {
         } finally { remote.close(); }
     }
     private void upload(LocalTree local,LocalTree.Node ln,Remote remote,String remotePath,Result r) throws Exception {
-        try(InputStream in=local.open(ln)){ remote.upload(remotePath,in,ln.size); }
-        r.uploaded++; r.bytesUp+=ln.size; log("Uploaded "+ln.rel);
+        boolean did;
+        try(InputStream in=local.open(ln)){ did=remote.upload(remotePath,in,ln.size); }
+        if(did){ r.uploaded++; r.bytesUp+=ln.size; log("Uploaded "+ln.rel); }
+        else { r.skipped++; r.skippedBytes+=ln.size; log("Skipped (already in cloud): "+ln.rel); }
     }
     private void download(LocalTree local,String rel,Remote remote,String remotePath,long size,Result r) throws Exception {
         try(InputStream in=remote.download(remotePath)){ local.write(rel,in); }
