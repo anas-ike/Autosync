@@ -33,6 +33,10 @@ public interface Remote {
     InputStream download(String path) throws Exception;
     /** @return true if uploaded, false if identical file already there (skipped). */
     boolean upload(String path, InputStream in, long size) throws Exception;
+    /** Force upload even if identical file exists (updates existing file, no duplicate). */
+    default boolean uploadForce(String path, InputStream in, long size) throws Exception {
+        return upload(path,in,size);
+    }
     void mkdirs(String path) throws Exception;
     void delete(String path, boolean dir) throws Exception;
     /** @return {usedBytes,totalBytes} or null if provider does not report it. */

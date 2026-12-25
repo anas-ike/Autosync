@@ -28,7 +28,7 @@ public class SyncEngine {
     }
     public static class Plan {
         public int upload, download, deleteLocal, deleteRemote, skipped, excluded, remoteFiles, localFiles;
-        public long uploadBytes, downloadBytes, skippedBytes;
+        public long uploadBytes, downloadBytes, skippedBytes, localBytes;
         public List<String> remoteFolders=new ArrayList<>(), uploadList=new ArrayList<>(),
             downloadList=new ArrayList<>(), skippedList=new ArrayList<>(), deleteList=new ArrayList<>();
         final List<Action> actions=new ArrayList<>();
@@ -106,6 +106,40 @@ public class SyncEngine {
         try{ return syncAllLocked(manual); }
         finally{ SYNCING.set(false); }
     }
+    /** Manual sync of one pair (from Scan preview). Refuses disabled pairs. */
+    public Result syncSingle(String pairId,boolean forceReupload) throws Exception {
+        if(!SYNCING.compareAndSet(false,true)){
+            log("Sync already running — duplicate trigger skipped"); say("Sync already running");
+            return new Result();
+        }
+        try{
+            Models.Pair target=null;
+            for(Models.Pair p:store.pairs()) if(p.id.equals(pairId)) target=p;
+            if(target==null){ log("Sync skipped: folder pair not found"); return new Result(); }
+            if(!target.enabled){ log("Skipped (pair is OFF): "+target.name); say("Pair is off — sync skipped"); return new Result(); }
+            long start=System.currentTimeMillis();
+            JSONObject status=store.status();
+            status.put("lastStart",start); status.put("state","Syncing"); store.saveStatus(status);
+            Result r=syncPair(target,forceReupload);
+            long end=System.currentTimeMillis();
+            status=store.status();
+            status.put("lastStart",start); status.put("lastEnd",end);
+            status.put("durationSec",Math.max(0,(end-start)/1000));
+            status.put("state",r.errors>0?"Finished with errors":"Ready");
+            status.put("uploaded",r.uploaded); status.put("downloaded",r.downloaded);
+            status.put("deletedLocal",r.deletedLocal); status.put("deletedRemote",r.deletedRemote);
+            status.put("bytesUp",r.bytesUp); status.put("bytesDown",r.bytesDown);
+            status.put("skipped",r.skipped); status.put("skippedBytes",r.skippedBytes);
+            status.put("errors",r.errors>0?r.errors+" file(s) failed — see Activity":"");
+            store.saveStatus(status);
+            log("Sync finished: "+r.summary());
+            return r;
+        } finally { SYNCING.set(false); }
+    }
+    private boolean pairStillEnabled(String pairId){
+        for(Models.Pair p:store.pairs()) if(p.id.equals(pairId)) return p.enabled;
+        return false;
+    }
     private Result syncAllLocked(boolean manual) throws Exception {
         List<Models.Pair> pairs=store.pairs();
         Result total=new Result(); int enabled=0;
@@ -114,7 +148,7 @@ public class SyncEngine {
         status.put("lastStart",start); status.put("state","Syncing"); store.saveStatus(status);
         StringBuilder errors=new StringBuilder();
         for(Models.Pair p:pairs){
-            if(!p.enabled) continue; enabled++;
+            if(!p.enabled){ log("Skipped (pair is OFF): "+p.name); continue; } enabled++;
             try{
                 Result r=syncPair(p);
                 total.uploaded+=r.uploaded; total.downloaded+=r.downloaded;
@@ -241,11 +275,11 @@ public class SyncEngine {
         Remote remote=remoteFor(acc,store);
         try{
             remote.connect();
-            return buildPlan(p,remote,new Result());
+            return buildPlan(p,remote,new Result(),false);
         } finally { quiet=false; remote.close(); }
     }
 
-    private Plan buildPlan(Models.Pair p,Remote remote,Result r) throws Exception {
+    private Plan buildPlan(Models.Pair p,Remote remote,Result r,boolean forceReupload) throws Exception {
         Models.Settings s=store.settings();
         LocalTree local=new LocalTree(ctx,p.localUri);
         Map<String,LocalTree.Node> localAll=local.scan(!p.excludeSubfolders);
@@ -269,6 +303,7 @@ public class SyncEngine {
         JSONObject snap=store.snapshot(p.id);
         Plan plan=new Plan();
         plan.localFiles=L.size(); plan.remoteFiles=R.size();
+        for(LocalTree.Node n:L.values()) plan.localBytes+=n.size;
         Collections.sort(remoteDirs); plan.remoteFolders=remoteDirs;
         plan.excluded=r.skipped;
         Set<String> all=new TreeSet<>(); all.addAll(L.keySet()); all.addAll(R.keySet());
@@ -279,6 +314,14 @@ public class SyncEngine {
                 if(sz>s.maxFileMB*1024*1024){ plan.excluded++; continue; }
             }
             boolean ident=identical(rel,ln,re,snap);
+            if(forceReupload){
+                // Re-upload every local file even if identical in cloud.
+                if(ln!=null){
+                    addUp(plan,rel,ln,re);
+                    if(p.method.equals("Upload then delete")) addDelLocal(plan,rel,ln,re);
+                } else if(re!=null&&p.method.equals("Upload mirror")) addDelRemote(plan,rel,ln,re);
+                continue;
+            }
             switch(p.method){
                 case "Upload only": {
                     if(ln==null) break;
@@ -369,18 +412,19 @@ public class SyncEngine {
         }
     }
 
-    public Result syncPair(Models.Pair p) throws Exception {
+    public Result syncPair(Models.Pair p) throws Exception { return syncPair(p,false); }
+    public Result syncPair(Models.Pair p,boolean forceReupload) throws Exception {
         Models.Account acc=store.account(p.accountId);
         if(acc==null) throw new Exception("Account missing for pair "+p.name);
         if(p.localUri.isEmpty()) throw new Exception("Local folder not set for pair "+p.name);
         Result r=new Result();
         say("Scanning "+(p.name.isEmpty()?p.remotePath:p.name)+" …");
-        log("Sync started: "+p.name+" ("+p.method+") "+p.localName+" ⇄ "+acc.provider+" "+p.remotePath);
+        log("Sync started: "+p.name+" ("+p.method+(forceReupload?", re-upload all":"")+") "+p.localName+" ⇄ "+acc.provider+" "+p.remotePath);
         Remote remote=remoteFor(acc,store);
         try{
             remote.connect();
             remote.mkdirs(p.remotePath);
-            Plan plan=buildPlan(p,remote,r);
+            Plan plan=buildPlan(p,remote,r,forceReupload);
             r.skipped+=plan.skipped; r.skippedBytes+=plan.skippedBytes;
             log("Scan: upload "+plan.upload+" ("+MainActivity.fmtBytes(plan.uploadBytes)+"), download "
                 +plan.download+" ("+MainActivity.fmtBytes(plan.downloadBytes)+"), skip already synced "
@@ -396,6 +440,11 @@ public class SyncEngine {
             reportProgress(plan,0,0,"");
             long lastSnapSave=0;
             for(Action a:plan.actions){
+                if(!pairStillEnabled(p.id)){
+                    log("Sync stopped: pair turned OFF — "+p.name);
+                    say("Pair turned off — sync stopped");
+                    break;
+                }
                 String remotePath=Remote.join(root,a.rel.substring(1));
                 reportProgress(plan,doneFiles,doneBytes,a.rel);
                 Exception lastErr=null; boolean ok=false;
@@ -404,7 +453,7 @@ public class SyncEngine {
                     try{
                         switch(a.kind){
                             case "upload":
-                                upload(local,a.ln,remote,remotePath,r);
+                                upload(local,a.ln,remote,remotePath,r,forceReupload);
                                 newSnap.put(a.rel,sig(a.ln.size,a.ln.mtime)); break;
                             case "download":
                                 download(local,a.rel,remote,remotePath,a.size,r);
@@ -453,9 +502,11 @@ public class SyncEngine {
             return r;
         } finally { remote.close(); }
     }
-    private void upload(LocalTree local,LocalTree.Node ln,Remote remote,String remotePath,Result r) throws Exception {
+    private void upload(LocalTree local,LocalTree.Node ln,Remote remote,String remotePath,Result r,boolean force) throws Exception {
         boolean did;
-        try(InputStream in=local.open(ln)){ did=remote.upload(remotePath,in,ln.size); }
+        try(InputStream in=local.open(ln)){
+            did=force?remote.uploadForce(remotePath,in,ln.size):remote.upload(remotePath,in,ln.size);
+        }
         if(did){ r.uploaded++; r.bytesUp+=ln.size; log("Uploaded "+ln.rel); }
         else { r.skipped++; r.skippedBytes+=ln.size; log("Skipped (already in cloud): "+ln.rel); }
     }

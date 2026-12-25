@@ -1,11 +1,12 @@
 package in.lightsout.autosync;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.*;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -127,6 +128,52 @@ public class MainActivity extends Activity {
         parent.addView(r);
     }
     void toast(String m){ Toast.makeText(this,m,Toast.LENGTH_LONG).show(); }
+    GradientDrawable roundStroke(int color,int radius,int strokeColor){
+        GradientDrawable g=round(color,radius); g.setStroke(dp(1),strokeColor); return g;
+    }
+    /** App-themed dialog: dark teal card, matching buttons. Buttons stacked if >2. */
+    Dialog themedDialog(String title,View body,String[] labels,boolean[] primary,Runnable[] actions){
+        Dialog d=new Dialog(this);
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundStroke(CARD,24,0xFF2A4A43));
+        box.setPadding(dp(20),dp(18),dp(20),dp(16));
+        if(title!=null&&!title.isEmpty()){
+            TextView t=text(title,19,TEXT,true); t.setPadding(0,0,0,dp(10)); box.addView(t);
+        }
+        if(body!=null) box.addView(body);
+        if(labels!=null&&labels.length>0){
+            boolean stack=labels.length>2;
+            LinearLayout btns=new LinearLayout(this);
+            btns.setOrientation(stack?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+            btns.setGravity(Gravity.END); btns.setPadding(0,dp(14),0,0);
+            for(int i=0;i<labels.length;i++){
+                final int idx=i;
+                Button b=button(labels[i],primary!=null&&i<primary.length&&primary[i]);
+                b.setOnClickListener(v->{ d.dismiss(); if(actions!=null&&idx<actions.length&&actions[idx]!=null) actions[idx].run(); });
+                LinearLayout.LayoutParams lp=stack
+                    ?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(-2,-2);
+                lp.setMargins(stack?0:dp(8),stack?dp(6):0,0,0); b.setLayoutParams(lp);
+                btns.addView(b);
+            }
+            box.addView(btns);
+        }
+        d.setContentView(box);
+        if(d.getWindow()!=null){
+            d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            d.getWindow().setLayout((int)(getResources().getDisplayMetrics().widthPixels*0.92),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return d;
+    }
+    void confirmDialog(String title,String msg,String positive,Runnable onPositive){
+        TextView m=text(msg,14,MUTED,false);
+        themedDialog(title,m,new String[]{"Cancel",positive},new boolean[]{false,true},
+            new Runnable[]{null,onPositive}).show();
+    }
+    void infoDialog(String title,String msg){
+        TextView m=text(msg,14,MUTED,false);
+        themedDialog(title,m,new String[]{"OK"},new boolean[]{true},new Runnable[]{null}).show();
+    }
     void header(String title,String subtitle){
         LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.VERTICAL);
         h.setPadding(dp(18),dp(16),dp(18),dp(4));
@@ -278,22 +325,108 @@ public class MainActivity extends Activity {
 
     void activityScreen(){
         header("Activity","Sync history");
-        LinearLayout c=card();
         String h=store.history();
-        TextView t=text(h.isEmpty()?"No sync activity yet.":h,13,TEXT,false);
-        t.setTypeface(Typeface.MONOSPACE); c.addView(t);
-        content.addView(c);
-        LinearLayout r=new LinearLayout(this); r.setPadding(dp(14),dp(4),dp(14),dp(18));
+        String[] lines=h.isEmpty()?new String[0]:h.split("\n");
+        int up=0,down=0,err=0,skip=0;
+        for(String l:lines){
+            if(l.contains("  Uploaded ")) up++;
+            else if(l.contains("  Downloaded ")) down++;
+            else if(l.contains("  ERROR ")) err++;
+            else if(l.contains("Skipped")) skip++;
+        }
+        LinearLayout sum=card();
+        LinearLayout chips=new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.addView(statChip("⬆ "+up+" uploaded",TEAL),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(statChip("⬇ "+down+" downloaded",0xFF7DD3FC),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(statChip("✓ "+skip+" skipped",MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(statChip("⚠ "+err+" errors",err>0?RED:MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+        sum.addView(chips); content.addView(sum);
+        if(lines.length==0){
+            LinearLayout c=card(); c.addView(text("No sync activity yet.",14,MUTED,false)); content.addView(c);
+        }
+        String day="";
+        int shown=0;
+        for(String line:lines){
+            if(line.trim().isEmpty()) continue;
+            if(++shown>200) break;
+            String time="",msg=line;
+            if(line.length()>15&&line.charAt(2)==' '){
+                time=line.substring(0,15).trim(); msg=line.substring(15).trim();
+            }
+            String d=time.length()>=6?time.substring(0,6):"";
+            if(!d.equals(day)){
+                day=d;
+                TextView dh=text(day,13,TEAL,true);
+                dh.setPadding(dp(18),dp(12),dp(18),dp(2)); content.addView(dh);
+            }
+            content.addView(historyRow(time,msg));
+        }
+        if(lines.length>200){
+            TextView more=text("Showing latest 200 entries",12,MUTED,false);
+            more.setGravity(Gravity.CENTER); more.setPadding(0,dp(8),0,0); content.addView(more);
+        }
+        LinearLayout r=new LinearLayout(this); r.setPadding(dp(14),dp(10),dp(14),dp(18));
         Button clear=button("Clear history",false);
-        clear.setOnClickListener(v->{ store.clearHistory(); show("Activity"); });
-        Models.Settings s=store.settings();
-        Button hide=button(s.hideExclusions?"Show file exclusions":"Hide file exclusions",false);
+        clear.setOnClickListener(v->confirmDialog("Clear history?","All sync history entries will be removed.","Clear",
+            ()->{ store.clearHistory(); show("Activity"); }));
+        Models.Settings st=store.settings();
+        Button hide=button(st.hideExclusions?"Show exclusions":"Hide exclusions",false);
         hide.setOnClickListener(v->{
             Models.Settings ns=store.settings(); ns.hideExclusions=!ns.hideExclusions;
             store.saveSettings(ns); show("Activity");
         });
-        r.addView(clear); Space sp=new Space(this); r.addView(sp,new LinearLayout.LayoutParams(dp(10),1));
+        r.addView(clear); r.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
         r.addView(hide); content.addView(r);
+    }
+    TextView statChip(String label,int color){
+        TextView t=text(label,12,color,true); t.setGravity(Gravity.CENTER);
+        t.setBackground(round(CARD2,16)); t.setPadding(dp(4),dp(8),dp(4),dp(8));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.setMargins(dp(3),0,dp(3),0); t.setLayoutParams(lp);
+        return t;
+    }
+    View historyRow(String time,String msg){
+        String icon="ℹ",title=msg,sub=""; int color=MUTED;
+        String[][] kinds={
+            {"Uploaded ","⬆"},{"Downloaded ","⬇"},{"Skipped (already in cloud): ","✓"},
+            {"Skipped (pair is OFF): ","⏸"},{"ERROR ","⚠"},{"Deleted in device: ","🗑"},
+            {"Deleted in cloud: ","🗑"},{"Excluded by name/hidden rule: ","⊘"},
+            {"Sync started: ","⟳"},{"Sync finished: ","✓"},{"Pair done: ","✓"},
+            {"Sync stopped: ","⏸"},{"Scan: ","🔍"},{"Retry ","↻"}};
+        for(String[] k:kinds){
+            if(msg.startsWith(k[0])){
+                icon=k[1]; title=msg.substring(k[0].length()).trim();
+                if(k[0].startsWith("Uploaded")) color=TEAL;
+                else if(k[0].startsWith("Downloaded")) color=0xFF7DD3FC;
+                else if(k[0].startsWith("ERROR")) color=RED;
+                else if(k[0].startsWith("Deleted")) color=0xFFFBBF24;
+                else if(k[0].startsWith("Sync")||k[0].startsWith("Pair")) color=TEAL;
+                break;
+            }
+        }
+        // split filename / folder for file entries
+        if(title.startsWith("/")&&title.contains("/")){
+            int slash=title.lastIndexOf('/');
+            sub=title.substring(0,slash==0?1:slash);
+            title=title.substring(slash+1);
+            if(title.isEmpty()) title=sub;
+        }
+        LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setBackground(round(CARD,16)); c.setPadding(dp(12),dp(10),dp(12),dp(10));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.setMargins(dp(14),dp(3),dp(14),dp(3)); c.setLayoutParams(lp);
+        TextView ic=text(icon,15,color,true); ic.setGravity(Gravity.CENTER);
+        ic.setBackground(round(CARD2,20)); ic.setPadding(dp(8),dp(6),dp(8),dp(6));
+        c.addView(ic);
+        LinearLayout mid=new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(dp(10),0,dp(6),0);
+        TextView tt=text(title,14,TEXT,true); tt.setMaxLines(2); mid.addView(tt);
+        if(!sub.isEmpty()){ TextView st2=text(sub,12,MUTED,false); st2.setMaxLines(1); mid.addView(st2); }
+        c.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
+        String clock=time.length()>7?time.substring(7):time;
+        c.addView(text(clock,11,MUTED,false));
+        return c;
     }
 
     void foldersScreen(){
@@ -314,21 +447,25 @@ public class MainActivity extends Activity {
                 List<Models.Pair> l=store.pairs();
                 for(Models.Pair x:l) if(x.id.equals(p.id)) x.enabled=on;
                 store.savePairs(l);
+                store.log(new SimpleDateFormat("dd MMM HH:mm:ss",Locale.US).format(new Date())
+                    +"  "+(on?"Pair turned ON: ":"Skipped (pair is OFF): ")+p.name);
+                toast(on?"Pair on — will sync":"Pair OFF — uploads stopped");
+                content.postDelayed(()->{ if(tab.equals("Folders")) show("Folders"); },350);
             });
             top.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
             top.addView(sw); c.addView(top);
             c.addView(text("📱 "+(p.localName.isEmpty()?p.localUri:p.localName),13,MUTED,false));
             c.addView(text("☁ "+(a==null?"(account missing)":a.provider)+"  "+p.remotePath,13,MUTED,false));
-            c.addView(text("Method: "+p.method+(p.instantUpload?"  •  instant upload":""),13,TEAL,false));
+            c.addView(text("Method: "+p.method+(p.instantUpload?"  •  instant upload":"")
+                +(p.enabled?"":"  •  ⏸ OFF — not syncing"),13,p.enabled?TEAL:RED,false));
             LinearLayout btns=new LinearLayout(this); btns.setPadding(0,dp(8),0,0);
             Button edit=button("Edit",false); edit.setOnClickListener(v->pairForm(p));
             Button del=button("Delete",false);
-            del.setOnClickListener(v->new AlertDialog.Builder(this)
-                .setTitle("Delete folder pair?").setMessage("Files are not deleted, only this pairing.")
-                .setPositiveButton("Delete",(d,w)->{
+            del.setOnClickListener(v->confirmDialog("Delete folder pair?",
+                "Files are not deleted, only this pairing.","Delete",()->{
                     List<Models.Pair> l=store.pairs(); l.removeIf(x->x.id.equals(p.id));
                     store.savePairs(l); show("Folders");
-                }).setNegativeButton("Cancel",null).show());
+                }));
             Button scan=button("🔍 Scan",false); scan.setOnClickListener(v->scanPairDialog(p));
             btns.addView(edit); btns.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
             btns.addView(scan); btns.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
@@ -444,7 +581,7 @@ public class MainActivity extends Activity {
             draftPair.useDefaults=useDef.isChecked();
             draftPair.enabled=enabled.isChecked();
             store.upsertPair(draftPair);
-            if(draftPair.instantUpload) Scheduler.instant(this);
+            if(draftPair.enabled&&draftPair.instantUpload) Scheduler.instant(this);
             toast("Folder pair saved"); show("Folders");
         });
         r.addView(cancel); r.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f)); r.addView(save);
@@ -452,31 +589,130 @@ public class MainActivity extends Activity {
     }
 
     void scanPairDialog(Models.Pair p){
-        AlertDialog dlg=new AlertDialog.Builder(this)
-            .setTitle("Scanning…").setMessage("Checking local folder and cloud — what's already there will be skipped.")
-            .setNegativeButton("Cancel",null).create();
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        ProgressBar bar=new ProgressBar(this); bar.setIndeterminate(true);
+        bar.setIndeterminateTintList(ColorStateList.valueOf(TEAL));
+        body.addView(bar);
+        TextView m=text("Checking local folder and cloud — what's already there will be skipped.",
+            14,MUTED,false);
+        m.setGravity(Gravity.CENTER); m.setPadding(0,dp(12),0,0); body.addView(m);
+        Dialog dlg=themedDialog("🔍  Scanning…",body,new String[]{"Cancel"},
+            new boolean[]{false},new Runnable[]{null});
         dlg.show();
         new Thread(()->{
             try{
                 SyncEngine.Plan plan=new SyncEngine(this,null).scanPair(p);
-                runOnUiThread(()->{
-                    dlg.dismiss();
-                    ScrollView sv=new ScrollView(this);
-                    TextView t=text(plan.text(),14,TEXT,false); t.setPadding(dp(20),dp(12),dp(20),dp(12));
-                    sv.addView(t);
-                    new AlertDialog.Builder(this)
-                        .setTitle("Scan preview — "+(p.name.isEmpty()?"Folder pair":p.name))
-                        .setView(sv).setPositiveButton("OK",null).show();
-                });
+                runOnUiThread(()->{ dlg.dismiss(); showScanPreview(p,plan); });
             }catch(Exception e){
-                runOnUiThread(()->{ dlg.dismiss(); toast("Scan failed: "+e.getMessage()); });
+                runOnUiThread(()->{ dlg.dismiss(); infoDialog("Scan failed",e.getMessage()); });
             }
         }).start();
     }
+    LinearLayout statCard(String label,String value,String sub,int color){
+        LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(round(CARD2,16)); c.setPadding(dp(12),dp(10),dp(12),dp(10));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f);
+        lp.setMargins(dp(3),dp(3),dp(3),dp(3)); c.setLayoutParams(lp);
+        c.addView(text(label,11,MUTED,true));
+        c.addView(text(value,20,color,true));
+        if(sub!=null&&!sub.isEmpty()) c.addView(text(sub,11,MUTED,false));
+        return c;
+    }
+    void showScanPreview(Models.Pair p,SyncEngine.Plan plan){
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(text((p.localName.isEmpty()?"Local folder":p.localName)+"  ⇄  "+p.remotePath
+            +"   •   "+p.method,12,MUTED,false));
+        LinearLayout r1=new LinearLayout(this); r1.setOrientation(LinearLayout.HORIZONTAL);
+        r1.addView(statCard("☁ IN CLOUD",String.valueOf(plan.remoteFiles),"files",TEXT));
+        r1.addView(statCard("✓ WILL SKIP",String.valueOf(plan.skipped),fmtBytes(plan.skippedBytes),MUTED));
+        body.addView(r1);
+        LinearLayout r2=new LinearLayout(this); r2.setOrientation(LinearLayout.HORIZONTAL);
+        r2.addView(statCard("⬆ TO UPLOAD",String.valueOf(plan.upload),fmtBytes(plan.uploadBytes),TEAL));
+        r2.addView(statCard("⬇ TO DOWNLOAD",String.valueOf(plan.download),fmtBytes(plan.downloadBytes),0xFF7DD3FC));
+        body.addView(r2);
+        LinearLayout r3=new LinearLayout(this); r3.setOrientation(LinearLayout.HORIZONTAL);
+        r3.addView(statCard("🗑 TO DELETE",String.valueOf(plan.deleteLocal+plan.deleteRemote),
+            "device "+plan.deleteLocal+" • cloud "+plan.deleteRemote,0xFFFBBF24));
+        r3.addView(statCard("📱 LOCAL FILES",String.valueOf(plan.localFiles),fmtBytes(plan.localBytes),TEXT));
+        body.addView(r3);
+        if(plan.excluded>0) body.addView(text("Excluded by rules/size: "+plan.excluded+" files",12,MUTED,false));
+        if(!plan.remoteFolders.isEmpty()){
+            body.addView(text("Folders already in cloud",12,TEAL,true));
+            LinearLayout chips=new LinearLayout(this); chips.setOrientation(LinearLayout.VERTICAL);
+            int n=Math.min(plan.remoteFolders.size(),9);
+            LinearLayout rowL=null;
+            for(int i=0;i<n;i++){
+                if(i%3==0){ rowL=new LinearLayout(this); rowL.setOrientation(LinearLayout.HORIZONTAL); chips.addView(rowL); }
+                String f=plan.remoteFolders.get(i);
+                if(f.length()>18) f=f.substring(0,17)+"…";
+                rowL.addView(statChip("📁 "+f,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
+            }
+            if(plan.remoteFolders.size()>n)
+                chips.addView(text("… +"+(plan.remoteFolders.size()-n)+" more folders",11,MUTED,false));
+            body.addView(chips);
+        }
+        addSample(body,"⬆ Will upload",plan.uploadList,TEAL);
+        addSample(body,"⬇ Will download",plan.downloadList,0xFF7DD3FC);
+        addSample(body,"✓ Already there (skip)",plan.skippedList,MUTED);
+        addSample(body,"🗑 Will delete",plan.deleteList,0xFFFBBF24);
+        ScrollView sv=new ScrollView(this); sv.addView(body);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
+            (int)(getResources().getDisplayMetrics().heightPixels*0.55)));
+        themedDialog("Scan preview — "+(p.name.isEmpty()?"Folder pair":p.name),sv,
+            new String[]{"Sync now (skip existing)","Re-upload all files","Cancel"},
+            new boolean[]{true,false,false},
+            new Runnable[]{
+                ()->startPairSync(p,false),
+                ()->confirmDialog("Re-upload all files?",
+                    "All "+plan.localFiles+" local files ("+fmtBytes(plan.localBytes)
+                    +") will be uploaded again, even files already in Drive. Existing Drive files "
+                    +"are updated in place — no duplicates are created.",
+                    "Re-upload all",()->startPairSync(p,true)),
+                null}).show();
+    }
+    void addSample(LinearLayout body,String title,List<String> list,int color){
+        if(list.isEmpty()) return;
+        TextView t=text(title+"  ("+list.size()+")",12,color,true);
+        t.setPadding(0,dp(10),0,dp(4)); body.addView(t);
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(CARD2,14)); box.setPadding(dp(12),dp(8),dp(12),dp(8));
+        int n=Math.min(list.size(),5);
+        for(int i=0;i<n;i++){
+            TextView f=text(list.get(i),12,MUTED,false); f.setMaxLines(1); box.addView(f);
+        }
+        if(list.size()>n) box.addView(text("… +"+(list.size()-n)+" more",11,TEAL,false));
+        body.addView(box);
+    }
+    void startPairSync(Models.Pair p,boolean force){
+        if(!p.enabled){
+            confirmDialog("Pair is OFF",
+                "\""+(p.name.isEmpty()?"Folder pair":p.name)+"\" is turned off, so it will not sync. "
+                +"Turn it on and sync now?","Turn on & sync",()->{
+                    p.enabled=true; store.upsertPair(p); launchPairSync(p,force);
+                });
+            return;
+        }
+        store.upsertPair(p); // persist pair (covers scan from unsaved form)
+        launchPairSync(p,force);
+    }
+    void launchPairSync(Models.Pair p,boolean force){
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQ_NOTIF);
+        }
+        Scheduler.startSync(this,p.id,force);
+        toast(force?"Re-uploading all files…":"Sync started");
+        show("Overview");
+    }
     void remoteBrowser(Models.Account account,String start){
         String current=Remote.norm(start==null||start.isEmpty()?"/":start);
-        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Loading "+current+" …")
-            .setNegativeButton("Cancel",null).create();
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        ProgressBar bar=new ProgressBar(this); bar.setIndeterminate(true);
+        bar.setIndeterminateTintList(ColorStateList.valueOf(TEAL)); body.addView(bar);
+        Dialog dlg=themedDialog("Loading "+current+" …",body,new String[]{"Cancel"},
+            new boolean[]{false},new Runnable[]{null});
         dlg.show();
         new Thread(()->{
             Remote remote=null;
@@ -492,16 +728,28 @@ public class MainActivity extends Activity {
                     items.add("✓  Use this folder: "+current);
                     items.add("＋  Create new folder here");
                     if(!current.equals("/")) items.add("⬆  .. (parent)");
-                    items.addAll(folders);
-                    new AlertDialog.Builder(this).setTitle(current)
-                        .setItems(items.toArray(new String[0]),(d,which)->{
+                    for(String f:folders) items.add("📁  "+f);
+                    LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
+                    ScrollView sv=new ScrollView(this); sv.addView(list);
+                    sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
+                        (int)(getResources().getDisplayMetrics().heightPixels*0.5)));
+                    Dialog[] holder=new Dialog[1];
+                    for(int i=0;i<items.size();i++){
+                        final int which=i;
+                        TextView t=text(items.get(i),15,which==0?TEAL:TEXT,which==0);
+                        t.setPadding(dp(10),dp(12),dp(10),dp(12));
+                        t.setBackground(round(CARD2,14));
+                        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+                        lp.setMargins(0,dp(3),0,dp(3)); t.setLayoutParams(lp);
+                        t.setOnClickListener(v->{
+                            holder[0].dismiss();
                             if(which==0){
                                 if(remotePathField!=null) remotePathField.setText(current);
                             } else if(which==1){
                                 EditText e=input("Folder name","",false);
-                                new AlertDialog.Builder(this).setTitle("New remote folder")
-                                    .setView(e)
-                                    .setPositiveButton("Create",(dd,w)->{
+                                themedDialog("New remote folder",e,
+                                    new String[]{"Cancel","Create"},new boolean[]{false,true},
+                                    new Runnable[]{null,()->{
                                         String path=Remote.join(current,e.getText().toString().trim());
                                         new Thread(()->{
                                             Remote rm=null;
@@ -511,17 +759,22 @@ public class MainActivity extends Activity {
                                             }catch(Exception ex){ runOnUiThread(()->toast(ex.getMessage())); }
                                             finally{ if(rm!=null) rm.close(); }
                                         }).start();
-                                    }).setNegativeButton("Cancel",null).show();
+                                    }}).show();
                             } else if(which==2&&!current.equals("/")){
                                 remoteBrowser(account,Remote.parent(current));
                             } else {
                                 int idx=which-(current.equals("/")?2:3);
                                 remoteBrowser(account,folders.get(idx));
                             }
-                        }).setNegativeButton("Cancel",null).show();
+                        });
+                        list.addView(t);
+                    }
+                    holder[0]=themedDialog(current,sv,new String[]{"Cancel"},
+                        new boolean[]{false},new Runnable[]{null});
+                    holder[0].show();
                 });
             }catch(Exception e){
-                runOnUiThread(()->{ dlg.dismiss(); toast("Browse failed: "+e.getMessage()); });
+                runOnUiThread(()->{ dlg.dismiss(); infoDialog("Browse failed",e.getMessage()); });
             } finally { if(remote!=null) remote.close(); }
         }).start();
     }
@@ -578,7 +831,7 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.0.4 — original lightweight clone of the Autosync concept.\n"
+        about.addView(text("Lights Autosync 1.0.5 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
             +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
@@ -626,6 +879,7 @@ public class MainActivity extends Activity {
         tab="More"; buildNav(); content.removeAllViews();
         draftAccount=existing==null?new Models.Account():existing;
         draftAccount.provider=provider;
+        if(provider.equals("Google Drive")){ driveAccountForm(existing); return; }
         header(provider+" account",existing==null?"Connect":"Edit");
         LinearLayout c=card();
         EditText name=input("Account name (optional)",draftAccount.name,false); c.addView(name);
@@ -634,30 +888,7 @@ public class MainActivity extends Activity {
         Spinner authMode=null;
         Button keyBtn=null;
         if(Models.isOAuth(provider)){
-            if(provider.equals("Google Drive")){
-                c.addView(text("Connect your Google Drive account directly — choose the account "
-                    +"on this device and allow access. Full Drive sync, no Client ID needed.",14,TEXT,false));
-                boolean direct=!draftAccount.googleAccount.isEmpty();
-                driveStatusView=text(direct?"Connected: "+draftAccount.googleAccount+" ✓"
-                    :(!draftAccount.treeUri.isEmpty()?"Drive folder selected ✓":"Not connected yet."),14,
-                    (direct||!draftAccount.treeUri.isEmpty())?TEAL:RED,false);
-                c.addView(driveStatusView);
-                Button directBtn=button("Connect Google Drive account",true);
-                directBtn.setOnClickListener(v->connectGoogleDirect());
-                c.addView(directBtn);
-                c.addView(text("Alternative: sync only one Drive folder through Android's folder picker.",13,MUTED,false));
-                Button pick=button("Choose Drive folder (picker)",false);
-                pick.setOnClickListener(v->{
-                    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        |Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                    startActivityForResult(i,REQ_DRIVE);
-                });
-                c.addView(pick);
-                c.addView(text("Advanced (optional): direct Drive API with your own OAuth client ID. "
-                    +"Register redirect URI: lightsautosync://oauth",13,MUTED,false));
-            } else {
+            {
                 c.addView(text("Use your own OAuth client ID for "+provider
                     +". Register redirect URI: lightsautosync://oauth",13,MUTED,false));
             }
@@ -738,12 +969,11 @@ public class MainActivity extends Activity {
         r.addView(cancel); r.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
         if(existing!=null){
             Button del=button("Delete",false);
-            del.setOnClickListener(v->new AlertDialog.Builder(this)
-                .setTitle("Delete account?").setMessage("Folder pairs using it will stop syncing.")
-                .setPositiveButton("Delete",(d,w)->{
+            del.setOnClickListener(v->confirmDialog("Delete account?",
+                "Folder pairs using it will stop syncing.","Delete",()->{
                     List<Models.Account> l=store.accounts(); l.removeIf(x->x.id.equals(existing.id));
                     store.saveAccounts(l); show("More");
-                }).setNegativeButton("Cancel",null).show());
+                }));
             r.addView(del); r.addView(new Space(this),new LinearLayout.LayoutParams(dp(8),1));
         }
         if(Models.isOAuth(provider)){
@@ -790,6 +1020,53 @@ public class MainActivity extends Activity {
         content.addView(r);
     }
 
+    /** Google Drive: one button only — connect account. No picker/Client ID/token fields. */
+    void driveAccountForm(Models.Account existing){
+        header("Google Drive account",existing==null?"Connect":"Edit");
+        LinearLayout c=card();
+        TextView icon=text("☁",40,TEAL,true); icon.setGravity(Gravity.CENTER); c.addView(icon);
+        TextView info=text("Connect your Google Drive account directly. Choose the account "
+            +"on this device and allow access — full Drive sync, nothing else to set up.",14,TEXT,false);
+        info.setGravity(Gravity.CENTER); c.addView(info);
+        boolean connected=!draftAccount.googleAccount.isEmpty();
+        driveStatusView=text(connected?"Connected: "+draftAccount.googleAccount+" ✓":"Not connected yet.",
+            14,connected?TEAL:RED,false);
+        driveStatusView.setGravity(Gravity.CENTER);
+        driveStatusView.setPadding(0,dp(12),0,dp(12)); c.addView(driveStatusView);
+        Button connect=button(connected?"Change Google account":"Connect Google Drive",true);
+        connect.setTextSize(17);
+        connect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
+        connect.setOnClickListener(v->connectGoogleDirect());
+        c.addView(connect);
+        if(connected){
+            Button disconnect=button("Disconnect",false);
+            LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,-2);
+            dlp.setMargins(0,dp(8),0,0); disconnect.setLayoutParams(dlp);
+            disconnect.setOnClickListener(v->confirmDialog("Disconnect Google Drive?",
+                "Folder pairs using this account will stop syncing until you connect again.",
+                "Disconnect",()->{
+                    draftAccount.googleAccount=""; draftAccount.accessToken="";
+                    draftAccount.refreshToken=""; draftAccount.treeUri="";
+                    store.upsertAccount(draftAccount);
+                    accountForm("Google Drive",draftAccount);
+                }));
+            c.addView(disconnect);
+        }
+        content.addView(c);
+        LinearLayout r=new LinearLayout(this); r.setPadding(dp(14),dp(6),dp(14),dp(18));
+        Button cancel=button("Cancel",false); cancel.setOnClickListener(v->show("More"));
+        r.addView(cancel); r.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
+        if(existing!=null){
+            Button del=button("Delete account",false);
+            del.setOnClickListener(v->confirmDialog("Delete account?",
+                "Folder pairs using it will stop syncing.","Delete",()->{
+                    List<Models.Account> l=store.accounts(); l.removeIf(x->x.id.equals(existing.id));
+                    store.saveAccounts(l); show("More");
+                }));
+            r.addView(del);
+        }
+        content.addView(r);
+    }
     void handleOAuth(Intent intent){
         if(intent==null||intent.getData()==null) return;
         Uri data=intent.getData();

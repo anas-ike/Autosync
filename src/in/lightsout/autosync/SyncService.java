@@ -27,7 +27,7 @@ public class SyncService extends Service {
         new Thread(()->{
             String result;
             try{
-                SyncEngine.Result r=new SyncEngine(this,new SyncEngine.Progress(){
+                SyncEngine engine=new SyncEngine(this,new SyncEngine.Progress(){
                     public void onProgress(String msg){
                         try{ nm.notify(1,builder("sync","Lights Autosync",msg,true).build()); }
                         catch(Exception ignored){}
@@ -41,7 +41,10 @@ public class SyncService extends Service {
                             nm.notify(1,nb.build());
                         }catch(Exception ignored){}
                     }
-                }).syncAll(false);
+                });
+                String pairId=intent==null?null:intent.getStringExtra("pairId");
+                boolean force=intent!=null&&intent.getBooleanExtra("forceReupload",false);
+                SyncEngine.Result r=pairId==null?engine.syncAll(false):engine.syncSingle(pairId,force);
                 result=r.summary();
             }catch(Exception e){ result="Sync failed: "+e.getMessage(); }
             running=false;

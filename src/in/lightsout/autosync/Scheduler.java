@@ -28,6 +28,9 @@ public class Scheduler {
     }
     /** Instant upload: one-off expedited job when a pair asks for it. */
     public static void instant(Context ctx){
+        boolean any=false;
+        for(Models.Pair p:new Store(ctx).pairs()) if(p.enabled&&p.instantUpload) any=true;
+        if(!any) return;
         JobScheduler js=(JobScheduler)ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if(js==null) return;
         JobInfo.Builder b=new JobInfo.Builder(JOB_INSTANT,new ComponentName(ctx,SyncJobService.class))
@@ -52,8 +55,11 @@ public class Scheduler {
         }
         return true;
     }
-    public static void startSync(Context ctx){
+    public static void startSync(Context ctx){ startSync(ctx,null,false); }
+    public static void startSync(Context ctx,String pairId,boolean forceReupload){
         Intent i=new Intent(ctx,SyncService.class);
+        if(pairId!=null) i.putExtra("pairId",pairId);
+        i.putExtra("forceReupload",forceReupload);
         if(Build.VERSION.SDK_INT>=26) ctx.startForegroundService(i); else ctx.startService(i);
     }
 }

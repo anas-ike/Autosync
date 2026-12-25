@@ -253,6 +253,12 @@ public class CloudRemote implements Remote {
         throw new Exception("Unsupported provider");
     }
     public boolean upload(String path,InputStream in,long size) throws Exception {
+        return uploadInternal(path,in,size,false);
+    }
+    public boolean uploadForce(String path,InputStream in,long size) throws Exception {
+        return uploadInternal(path,in,size,true);
+    }
+    private boolean uploadInternal(String path,InputStream in,long size,boolean force) throws Exception {
         mkdirs(Remote.parent(path));
         switch(a.provider){
             case "Google Drive": {
@@ -261,7 +267,7 @@ public class CloudRemote implements Remote {
                 idCache.remove(path);
                 Entry existingEntry=null;
                 for(Entry e:driveList(parent)) if(e.path.equals(path)&&!e.dir) existingEntry=e;
-                if(existingEntry!=null&&existingEntry.size==size&&size>=0){
+                if(!force&&existingEntry!=null&&existingEntry.size==size&&size>=0){
                     return false; // identical file already in Drive: skip, no duplicate
                 }
                 String existing=existingEntry==null?null:idCache.get(path);

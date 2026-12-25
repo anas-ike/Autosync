@@ -23,6 +23,7 @@ so the APK stays small and fast.
 - **Autosync** — background periodic sync (JobScheduler, survives reboot) with
   Wi-Fi-only, charging-only, minimum-battery and max-file-size limits.
   Manual sync ignores those limits, like the original.
+- **Modern UI (v1.0.5)** — app-themed dialogs, scan preview stat cards with Sync now / Re-upload all files, pair toggle OFF stops uploads immediately, redesigned Activity history, Google Drive connect is one button only.
 - **Reliable uploads (v1.0.4)** — one sync at a time (duplicate triggers skipped), existing Drive files are never duplicated, chunked resumable uploads with automatic retry, clean error messages.
 - **Scan / preview (v1.0.3)** — before saving a pair or syncing, scan local + cloud:
   folders/files already in cloud, already-synced files that will be **skipped**
