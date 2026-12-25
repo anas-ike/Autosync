@@ -31,7 +31,8 @@ public interface Remote {
     /** Immediate children of a folder, for the remote folder browser. */
     List<Entry> list(String folder) throws Exception;
     InputStream download(String path) throws Exception;
-    void upload(String path, InputStream in, long size) throws Exception;
+    /** @return true if uploaded, false if identical file already there (skipped). */
+    boolean upload(String path, InputStream in, long size) throws Exception;
     void mkdirs(String path) throws Exception;
     void delete(String path, boolean dir) throws Exception;
     /** @return {usedBytes,totalBytes} or null if provider does not report it. */
