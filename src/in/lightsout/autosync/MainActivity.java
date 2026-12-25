@@ -578,7 +578,7 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.0.3 — original lightweight clone of the Autosync concept.\n"
+        about.addView(text("Lights Autosync 1.0.4 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
             +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
