@@ -1,0 +1,56 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag'
+        required: true
+        default: 'v1.0.0'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37" "build-tools;37.0.0" || \
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Build APK (signed if keystore secrets are set)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+          KEY_ALIAS: lights
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            export KEYSTORE=release.keystore
+            echo "Building SIGNED APK"
+          else
+            echo "::warning::KEYSTORE_BASE64 secret not set - building UNSIGNED APK. Add KEYSTORE_BASE64, KS_PASS, KEY_PASS in Settings > Secrets and variables > Actions."
+          fi
+          bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LightsAutosync-APK
+          path: dist/*.apk
+      - name: Publish APK to GitHub Releases
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/*.apk \
+            --title "Lights Autosync $TAG" \
+            --notes "Lights Autosync $TAG — lightweight Autosync clone. Target Android 17 (API 37), runs on Android 8.0+. Signed when keystore secrets are configured." \
+          || gh release upload "$TAG" dist/*.apk --clobber
