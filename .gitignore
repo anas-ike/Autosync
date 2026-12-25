@@ -1,0 +1,8 @@
+build/
+dist/
+libs/*.jar
+*.keystore
+*.jks
+keystore.properties
+local.properties
+*.apk

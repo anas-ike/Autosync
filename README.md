@@ -1,0 +1,92 @@
+# Lights Autosync
+
+A lightweight, original Android clone of the Autosync (MetaCtrl) concept:
+automatic two-way file sync & backup between folders on your phone and cloud
+storage. Built for the Galaxy S25 Ultra and current Android (target API 37 /
+Android 17, runs on Android 8.0+).
+
+No Gradle, no AndroidX, no tracking. Plain Java + Android framework only,
+so the APK stays small and fast.
+
+## Features
+
+- **Overview** — sync status, last sync + duration, recent changes
+  (upload/download/deleted counts), cloud storage quota per account, Sync button
+- **Folder pairs** — pair any local folder (Android folder picker / SAF, no
+  broad storage permission) with any remote folder, with a remote folder browser
+  and create-folder support
+- **7 sync methods** — Two-way, Upload only, Upload then delete, Upload mirror,
+  Download only, Download then delete, Download mirror
+- **Pair options** — exclude hidden files, exclude subfolders, delete empty
+  subfolders, instant upload, select files by name (include/exclude glob
+  patterns: `*`, `**`, `?`, `[abc]`, `{a,b}`, `{1..10}`), enable/disable pair
+- **Autosync** — background periodic sync (JobScheduler, survives reboot) with
+  Wi-Fi-only, charging-only, minimum-battery and max-file-size limits.
+  Manual sync ignores those limits, like the original.
+- **Activity** — full sync history log, hide/show file exclusions
+- **Security** — passwords, private keys and OAuth tokens encrypted with
+  Android Keystore (AES-GCM); nothing leaves the device except to your provider
+
+## Providers
+
+| Provider | Status |
+|---|---|
+| Google Drive, OneDrive, Dropbox, Box, pCloud, Yandex.Disk | ✅ OAuth2 + PKCE with **your own Client ID** (see below), or paste tokens |
+| Nextcloud, ownCloud, WebDAV | ✅ server + username + password/app-password |
+| SFTP (ssh/scp) | ✅ password or private-key file |
+| FTP / FTPS (explicit + implicit) | ✅ |
+| LAN/SMB (SMB2/3) | ✅ host/share + domain/user/password |
+| MEGA | ⚠️ account can be saved; sync engine pending (needs MEGA native SDK + E2E crypto) |
+
+### Cloud OAuth setup (one time, per provider)
+
+This app embeds **no** third-party credentials. Create your own OAuth app with
+the provider, register redirect URI `lightsautosync://oauth`, then enter the
+Client ID (and secret if the provider requires it) in More → Add account.
+Alternatively paste an access/refresh token in the Advanced fields.
+
+- **Dropbox**: dropbox.com/developers → scoped app, permissions
+  `files.content.write/read`, `files.metadata.read`, `account_info.read`
+- **Google Drive**: Google Cloud Console → Drive API → OAuth client.
+  Note Google restricts custom-scheme redirects for web clients; if your
+  client type blocks it, use the token-paste fields.
+- **OneDrive**: Azure app registration → delegated `Files.ReadWrite.All`,
+  `offline_access`. Microsoft may require an `msauth://` redirect for native
+  apps; token paste is the fallback.
+- **Box / pCloud / Yandex**: create an app in their developer consoles and
+  add the redirect URI above.
+
+## Build
+
+Requires JDK 17+ and Android SDK (`platforms;android-37`, `build-tools`).
+
+```bash
+export ANDROID_HOME=$HOME/Android/Sdk
+./build.sh                                    # unsigned APK in dist/
+KEYSTORE=release.keystore KS_PASS=... ./build.sh   # signed release APK
+```
+
+Create a signing key once (keep it safe — updates must use the same key):
+
+```bash
+keytool -genkeypair -keystore release.keystore -alias lights \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+
+### GitHub Actions (signed APK on every push)
+
+Muse's GitHub access cannot push workflow files, so add this once in the
+GitHub web UI: **Actions → New workflow → set up a workflow yourself**, paste
+[`docs/build-workflow.yml`](docs/build-workflow.yml), commit. Then add repo
+secrets `KEYSTORE_BASE64`, `KS_PASS`, `KEY_PASS`
+(`base64 -w0 release.keystore` gives the first one).
+
+## Notes / differences from MetaCtrl Autosync
+
+- Original code and design; not affiliated with MetaCtrl.
+- Local folders use SAF: pick e.g. `DCIM/Camera` in the system picker.
+  Android does not allow picking some root folders.
+- SFTP host keys are trusted on first connect (no fingerprint prompt yet).
+- Two-way conflicts: newer file wins (logged in Activity).
+- Upload-only / Download-only remember what was transferred via a per-pair
+  snapshot, so cloud-side deletions are not re-uploaded, matching the original.
