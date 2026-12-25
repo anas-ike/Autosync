@@ -31,7 +31,8 @@ so the APK stays small and fast.
 
 | Provider | Status |
 |---|---|
-| Google Drive, OneDrive, Dropbox, Box, pCloud, Yandex.Disk | ✅ OAuth2 + PKCE with **your own Client ID** (see below), or paste tokens |
+| Google Drive | ✅ **System picker** — choose your Google account/Drive folder in Android's picker, no Client ID (v1.0.1+). Advanced: OAuth2 with your own Client ID |
+| OneDrive, Dropbox, Box, pCloud, Yandex.Disk | ✅ OAuth2 + PKCE with **your own Client ID** (see below), or paste tokens |
 | Nextcloud, ownCloud, WebDAV | ✅ server + username + password/app-password |
 | SFTP (ssh/scp) | ✅ password or private-key file |
 | FTP / FTPS (explicit + implicit) | ✅ |

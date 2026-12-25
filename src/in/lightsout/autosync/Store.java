@@ -9,7 +9,8 @@ import java.util.List;
 
 public class Store {
     private final SharedPreferences sp;
-    public Store(Context c){ sp=c.getSharedPreferences("autosync",Context.MODE_PRIVATE); }
+    public final Context ctx;
+    public Store(Context c){ ctx=c.getApplicationContext(); sp=c.getSharedPreferences("autosync",Context.MODE_PRIVATE); }
 
     public List<Models.Account> accounts(){
         List<Models.Account> out=new ArrayList<>();
