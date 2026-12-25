@@ -183,6 +183,23 @@ public class MainActivity extends Activity {
         addRow(c,"Status",SyncService.isRunning()?"Syncing…":st.optString("state","Ready"));
         addRow(c,"Sync scheduled",s.autosync?("every "+s.intervalMinutes+" min"):"(autosync disabled)");
         content.addView(c);
+        if(SyncService.isRunning()){
+            int df=st.optInt("progDoneFiles"), tf=st.optInt("progTotalFiles");
+            long db=st.optLong("progDoneBytes"), tb=st.optLong("progTotalBytes");
+            LinearLayout pc=card(); pc.addView(text("Sync progress",20,TEXT,true));
+            addRow(pc,"Files",df+" / "+tf+" done • "+Math.max(0,tf-df)+" left");
+            addRow(pc,"Data",fmtBytes(db)+" / "+fmtBytes(tb));
+            addRow(pc,"Remaining",fmtBytes(Math.max(0,tb-db))+" left");
+            addRow(pc,"Already synced (skip)",st.optInt("progSkipped")+" files");
+            String cur=st.optString("progCurrent","");
+            if(!cur.isEmpty()) addRow(pc,"Current file",cur);
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(Math.max(1,tf)); bar.setProgress(df);
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(10));
+            blp.setMargins(0,dp(8),0,dp(4)); bar.setLayoutParams(blp); pc.addView(bar);
+            content.addView(pc);
+            content.postDelayed(()->{ if(tab.equals("Overview")&&SyncService.isRunning()) show("Overview"); },1000);
+        }
 
         if(enabled==0){
             LinearLayout w=card();
@@ -206,6 +223,7 @@ public class MainActivity extends Activity {
         addRow(rc,"Download",st.optInt("downloaded")+" files / "+fmtBytes(st.optLong("bytesDown")));
         addRow(rc,"Deleted in device",st.optInt("deletedLocal")+" files");
         addRow(rc,"Deleted in cloud storage",st.optInt("deletedRemote")+" files");
+        addRow(rc,"Skipped (already synced)",st.optInt("skipped")+" files / "+fmtBytes(st.optLong("skippedBytes")));
         content.addView(rc);
 
         List<Models.Account> accounts=store.accounts();
@@ -311,7 +329,9 @@ public class MainActivity extends Activity {
                     List<Models.Pair> l=store.pairs(); l.removeIf(x->x.id.equals(p.id));
                     store.savePairs(l); show("Folders");
                 }).setNegativeButton("Cancel",null).show());
+            Button scan=button("🔍 Scan",false); scan.setOnClickListener(v->scanPairDialog(p));
             btns.addView(edit); btns.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
+            btns.addView(scan); btns.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
             btns.addView(del); c.addView(btns);
             content.addView(c);
         }
@@ -386,6 +406,25 @@ public class MainActivity extends Activity {
         c.addView(en);
         content.addView(c);
 
+        Button scanBtn=button("🔍  Scan / preview — see what's already in cloud",true);
+        LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,-2);
+        slp.setMargins(dp(14),dp(6),dp(14),dp(2)); scanBtn.setLayoutParams(slp);
+        scanBtn.setOnClickListener(v->{
+            if(draftPair.localUri.isEmpty()){ toast("Choose a local folder first"); return; }
+            Models.Pair tmp=new Models.Pair();
+            tmp.id=draftPair.id; tmp.localUri=draftPair.localUri; tmp.localName=draftPair.localName;
+            tmp.name=name.getText().toString().trim();
+            tmp.accountId=accounts.get(account.getSelectedItemPosition()).id;
+            tmp.remotePath=Remote.norm(remotePathField.getText().toString().trim());
+            tmp.method=Models.METHODS[method.getSelectedItemPosition()];
+            tmp.excludeHidden=exHidden.isChecked(); tmp.excludeSubfolders=exSub.isChecked();
+            tmp.deleteEmpty=delEmpty.isChecked(); tmp.instantUpload=instant.isChecked();
+            tmp.selectByName=byName.isChecked();
+            tmp.includePatterns=inc.getText().toString(); tmp.excludePatterns=exc.getText().toString();
+            tmp.useDefaults=useDef.isChecked(); tmp.enabled=enabled.isChecked();
+            scanPairDialog(tmp);
+        });
+        content.addView(scanBtn);
         LinearLayout r=new LinearLayout(this); r.setPadding(dp(14),dp(6),dp(14),dp(18));
         Button cancel=button("Cancel",false); cancel.setOnClickListener(v->show("Folders"));
         Button save=button("SAVE",true);
@@ -412,6 +451,28 @@ public class MainActivity extends Activity {
         content.addView(r);
     }
 
+    void scanPairDialog(Models.Pair p){
+        AlertDialog dlg=new AlertDialog.Builder(this)
+            .setTitle("Scanning…").setMessage("Checking local folder and cloud — what's already there will be skipped.")
+            .setNegativeButton("Cancel",null).create();
+        dlg.show();
+        new Thread(()->{
+            try{
+                SyncEngine.Plan plan=new SyncEngine(this,null).scanPair(p);
+                runOnUiThread(()->{
+                    dlg.dismiss();
+                    ScrollView sv=new ScrollView(this);
+                    TextView t=text(plan.text(),14,TEXT,false); t.setPadding(dp(20),dp(12),dp(20),dp(12));
+                    sv.addView(t);
+                    new AlertDialog.Builder(this)
+                        .setTitle("Scan preview — "+(p.name.isEmpty()?"Folder pair":p.name))
+                        .setView(sv).setPositiveButton("OK",null).show();
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{ dlg.dismiss(); toast("Scan failed: "+e.getMessage()); });
+            }
+        }).start();
+    }
     void remoteBrowser(Models.Account account,String start){
         String current=Remote.norm(start==null||start.isEmpty()?"/":start);
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Loading "+current+" …")
@@ -517,7 +578,7 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.0.2 — original lightweight clone of the Autosync concept.\n"
+        about.addView(text("Lights Autosync 1.0.3 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
             +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
