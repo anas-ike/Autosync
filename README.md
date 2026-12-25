@@ -23,6 +23,11 @@ so the APK stays small and fast.
 - **Autosync** — background periodic sync (JobScheduler, survives reboot) with
   Wi-Fi-only, charging-only, minimum-battery and max-file-size limits.
   Manual sync ignores those limits, like the original.
+- **Scan / preview (v1.0.3)** — before saving a pair or syncing, scan local + cloud:
+  folders/files already in cloud, already-synced files that will be **skipped**
+  (same path + size is never re-uploaded), to-upload / to-download / to-delete
+  counts and sizes. Live progress during sync: files done/total, data done/total,
+  remaining size left, current file (Overview + notification)
 - **Activity** — full sync history log, hide/show file exclusions
 - **Security** — passwords, private keys and OAuth tokens encrypted with
   Android Keystore (AES-GCM); nothing leaves the device except to your provider
