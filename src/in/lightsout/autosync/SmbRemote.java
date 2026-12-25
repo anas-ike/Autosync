@@ -51,9 +51,10 @@ public class SmbRemote implements Remote {
         return out;
     }
     public InputStream download(String path) throws Exception { return file(path).getInputStream(); }
-    public void upload(String path,InputStream in,long size) throws Exception {
+    public boolean upload(String path,InputStream in,long size) throws Exception {
         mkdirs(Remote.parent(path));
         try(OutputStream o=file(path).getOutputStream()){ Http.copy(in,o); }
+        return true;
     }
     public void mkdirs(String path) throws Exception {
         String cur="";
