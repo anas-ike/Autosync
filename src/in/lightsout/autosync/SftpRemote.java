@@ -46,9 +46,10 @@ public class SftpRemote implements Remote {
         return out;
     }
     public InputStream download(String path) throws Exception { return sftp.get(abs(path)); }
-    public void upload(String path,InputStream in,long size) throws Exception {
+    public boolean upload(String path,InputStream in,long size) throws Exception {
         mkdirs(Remote.parent(path));
         sftp.put(in,abs(path),ChannelSftp.OVERWRITE);
+        return true;
     }
     public void mkdirs(String path) throws Exception {
         String cur="";
