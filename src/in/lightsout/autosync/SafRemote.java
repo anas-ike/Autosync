@@ -56,9 +56,10 @@ public class SafRemote implements Remote {
         if(n==null||n.dir) throw new Exception("Not found in Drive: "+path);
         return tree.open(n);
     }
-    public void upload(String path,InputStream in,long size) throws Exception {
+    public boolean upload(String path,InputStream in,long size) throws Exception {
         nodes(); // populate cache so existing files are overwritten, not duplicated
         tree.write(Remote.norm(path),in);
+        return true;
     }
     public void mkdirs(String path) throws Exception {
         nodes();
