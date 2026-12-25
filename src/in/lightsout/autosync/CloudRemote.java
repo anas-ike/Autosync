@@ -13,13 +13,29 @@ public class CloudRemote implements Remote {
     private final Models.Account a; private final Store store;
     private final Map<String,String> idCache=new HashMap<>();
     public CloudRemote(Models.Account a,Store store){ this.a=a; this.store=store; }
-    public void connect() throws Exception { OAuth.ensureFresh(a,store); accountInfo(); }
+    public void connect() throws Exception {
+        if(!a.googleAccount.isEmpty()){
+            a.accessToken=GoogleAuth.fetchToken(store.ctx,a.googleAccount);
+            a.tokenExpiry=System.currentTimeMillis()+50*60*1000L;
+        } else OAuth.ensureFresh(a,store);
+        accountInfo();
+    }
     private String tok(){ return a.accessToken; }
     private JSONObject call(String method,String url,JSONObject body) throws Exception {
         Http.Resp r=Http.json(method,url,tok(),body);
-        if(r.code==401){ OAuth.refresh(a); if(store!=null)store.upsertAccount(a);
-            r=Http.json(method,url,tok(),body); }
-        if(r.code>=400) throw new Exception(a.provider+" API "+r.code+": "+trim(r.body));
+        if(r.code==401){
+            if(!a.googleAccount.isEmpty()){
+                GoogleAuth.invalidate(store.ctx,tok());
+                a.accessToken=GoogleAuth.fetchToken(store.ctx,a.googleAccount);
+            } else { OAuth.refresh(a); if(store!=null)store.upsertAccount(a); }
+            r=Http.json(method,url,tok(),body);
+        }
+        if(r.code>=400){
+            if(a.provider.equals("Google Drive")&&(r.body.contains("SERVICE_DISABLED")
+                    ||r.body.contains("accessNotConfigured")||r.body.contains("has not been used")))
+                throw new Exception(GoogleAuth.friendly(new Exception("SERVICE_DISABLED")));
+            throw new Exception(a.provider+" API "+r.code+": "+trim(r.body));
+        }
         return r.body.isEmpty()?new JSONObject():new JSONObject(r.body);
     }
     private static String trim(String s){ return s.length()>300?s.substring(0,300):s; }

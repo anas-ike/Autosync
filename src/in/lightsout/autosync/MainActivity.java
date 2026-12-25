@@ -26,6 +26,7 @@ public class MainActivity extends Activity {
     private EditText remotePathField; private TextView localFolderView, driveStatusView;
     private BroadcastReceiver syncDone;
     private static final int REQ_TREE=10, REQ_KEY=11, REQ_NOTIF=12, REQ_DRIVE=13;
+    static final int REQ_GOOGLE_CONSENT=14;
 
     protected void onCreate(Bundle b){
         super.onCreate(b);
@@ -516,10 +517,10 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.0.1 — original lightweight clone of the Autosync concept.\n"
+        about.addView(text("Lights Autosync 1.0.2 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
-            +"• Google Drive: choose your account in Android's picker, no Client ID. Other cloud providers use your own OAuth client ID.\n"
+            +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
             +"• Manual sync ignores Wi-Fi/battery limits; autosync respects them.",13,MUTED,false));
         Button guide=button("Open Autosync user guide",false);
         guide.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,
@@ -573,13 +574,18 @@ public class MainActivity extends Activity {
         Button keyBtn=null;
         if(Models.isOAuth(provider)){
             if(provider.equals("Google Drive")){
-                c.addView(text("Choose your Google account in Android's picker — no Client ID needed. "
-                    +"Pick your Drive (or a folder in it); sync works inside what you pick.",14,TEXT,false));
-                driveStatusView=text(draftAccount.treeUri.isEmpty()
-                    ?"Not connected yet.":"Drive folder selected ✓",14,
-                    draftAccount.treeUri.isEmpty()?RED:TEAL,false);
+                c.addView(text("Connect your Google Drive account directly — choose the account "
+                    +"on this device and allow access. Full Drive sync, no Client ID needed.",14,TEXT,false));
+                boolean direct=!draftAccount.googleAccount.isEmpty();
+                driveStatusView=text(direct?"Connected: "+draftAccount.googleAccount+" ✓"
+                    :(!draftAccount.treeUri.isEmpty()?"Drive folder selected ✓":"Not connected yet."),14,
+                    (direct||!draftAccount.treeUri.isEmpty())?TEAL:RED,false);
                 c.addView(driveStatusView);
-                Button pick=button("Choose Google Drive account / folder",true);
+                Button directBtn=button("Connect Google Drive account",true);
+                directBtn.setOnClickListener(v->connectGoogleDirect());
+                c.addView(directBtn);
+                c.addView(text("Alternative: sync only one Drive folder through Android's folder picker.",13,MUTED,false));
+                Button pick=button("Choose Drive folder (picker)",false);
                 pick.setOnClickListener(v->{
                     Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -683,6 +689,11 @@ public class MainActivity extends Activity {
             Button connect=button("Connect",true);
             connect.setOnClickListener(v->{
                 collect.run();
+                if(!draftAccount.googleAccount.isEmpty()){
+                    store.upsertAccount(draftAccount);
+                    testAccount(draftAccount);
+                    return;
+                }
                 if(!draftAccount.treeUri.isEmpty()
                         &&draftAccount.clientId.isEmpty()&&draftAccount.accessToken.isEmpty()){
                     store.upsertAccount(draftAccount);
@@ -691,7 +702,7 @@ public class MainActivity extends Activity {
                 }
                 if(draftAccount.clientId.isEmpty()&&draftAccount.accessToken.isEmpty()){
                     toast(provider.equals("Google Drive")
-                        ?"Choose your Google Drive folder first":"Enter your Client ID first");
+                        ?"Tap Connect Google Drive account first":"Enter your Client ID first");
                     return;
                 }
                 store.upsertAccount(draftAccount);
@@ -741,8 +752,32 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    void connectGoogleDirect(){
+        toast("Choose your Google account …");
+        GoogleAuth.chooseAndConnect(this,(email,token,error)->runOnUiThread(()->{
+            if(error!=null){ toast(error); return; }
+            if(draftAccount==null) return;
+            draftAccount.googleAccount=email;
+            draftAccount.accessToken=token;
+            draftAccount.treeUri="";
+            draftAccount.tokenExpiry=System.currentTimeMillis()+50*60*1000L;
+            if(draftAccount.name.isEmpty()) draftAccount.name=email;
+            if(driveStatusView!=null){
+                driveStatusView.setText("Connected: "+email+" ✓");
+                driveStatusView.setTextColor(TEAL);
+            }
+            store.upsertAccount(draftAccount);
+            testAccount(draftAccount);
+        }));
+    }
+
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==REQ_GOOGLE_CONSENT){
+            if(result==RESULT_OK) connectGoogleDirect();
+            else toast("Google Drive permission was not allowed.");
+            return;
+        }
         if(result!=RESULT_OK||data==null||data.getData()==null) return;
         Uri uri=data.getData();
         if(request==REQ_TREE&&draftPair!=null){
@@ -761,7 +796,7 @@ public class MainActivity extends Activity {
                 getContentResolver().takePersistableUriPermission(uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             }catch(Exception ignored){}
-            draftAccount.treeUri=uri.toString();
+            draftAccount.treeUri=uri.toString(); draftAccount.googleAccount="";
             String id=android.provider.DocumentsContract.getTreeDocumentId(uri);
             String folder=id.contains(":")?id.substring(id.indexOf(':')+1):id;
             if(draftAccount.name.isEmpty())

@@ -23,6 +23,7 @@ public class Models {
         public String password="", privateKey="", authMode="Password"; // Password|Private key ; FTP encryption in authMode
         public String clientId="", clientSecret="", accessToken="", refreshToken="";
         public String treeUri=""; // SAF tree (Google Drive system picker)
+        public String googleAccount=""; // direct Drive sign-in (device Google account email)
         public long tokenExpiry=0;
         public JSONObject toJson() throws Exception {
             JSONObject o=new JSONObject();
@@ -32,7 +33,7 @@ public class Models {
             o.put("authMode",authMode);o.put("clientId",clientId);
             o.put("clientSecret",Crypto.enc(clientSecret));
             o.put("accessToken",Crypto.enc(accessToken));o.put("refreshToken",Crypto.enc(refreshToken));
-            o.put("tokenExpiry",tokenExpiry);o.put("treeUri",treeUri); return o;
+            o.put("tokenExpiry",tokenExpiry);o.put("treeUri",treeUri);o.put("googleAccount",googleAccount); return o;
         }
         public static Account fromJson(JSONObject o){
             Account a=new Account();
@@ -43,7 +44,8 @@ public class Models {
             a.authMode=o.optString("authMode","Password");a.clientId=o.optString("clientId");
             a.clientSecret=Crypto.dec(o.optString("clientSecret"));
             a.accessToken=Crypto.dec(o.optString("accessToken"));a.refreshToken=Crypto.dec(o.optString("refreshToken"));
-            a.tokenExpiry=o.optLong("tokenExpiry");a.treeUri=o.optString("treeUri"); return a;
+            a.tokenExpiry=o.optLong("tokenExpiry");a.treeUri=o.optString("treeUri");
+            a.googleAccount=o.optString("googleAccount"); return a;
         }
         public String label(){ return name.isEmpty()?provider+" "+username:name; }
     }

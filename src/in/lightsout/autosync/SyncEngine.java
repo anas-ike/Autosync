@@ -28,7 +28,7 @@ public class SyncEngine {
                 "MEGA needs its native SDK + end-to-end crypto, which is not in v1.0. "
                 +"Use WebDAV/Nextcloud or another provider for now — MEGA is on the roadmap in the README.");
             default:
-                if(!a.treeUri.isEmpty()) return new SafRemote(store.ctx,a);
+                if(a.googleAccount.isEmpty()&&!a.treeUri.isEmpty()) return new SafRemote(store.ctx,a);
                 return new CloudRemote(a,store);
         }
     }

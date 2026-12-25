@@ -88,6 +88,7 @@ public class OAuth {
         a.tokenExpiry=System.currentTimeMillis()+o.optLong("expires_in",3600)*1000L;
     }
     public static void ensureFresh(Models.Account a,Store store) throws Exception {
+        if(!a.googleAccount.isEmpty()) return; // direct Drive: token fetched fresh by CloudRemote
         if(a.accessToken.isEmpty()) throw new Exception(a.provider+" is not connected yet. Open More → Accounts and connect it.");
         if(a.tokenExpiry>0&&System.currentTimeMillis()>a.tokenExpiry-60000&&!a.refreshToken.isEmpty()){
             refresh(a); if(store!=null) store.upsertAccount(a);

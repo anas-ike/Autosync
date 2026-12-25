@@ -31,7 +31,7 @@ so the APK stays small and fast.
 
 | Provider | Status |
 |---|---|
-| Google Drive | ✅ **System picker** — choose your Google account/Drive folder in Android's picker, no Client ID (v1.0.1+). Advanced: OAuth2 with your own Client ID |
+| Google Drive | ✅ **Direct account connection** — choose your Google account on the device and allow Drive access (v1.0.2+, app registered in Firebase project `lightsoutautosync`). Also: system-picker folder (v1.0.1) and advanced OAuth2 with your own Client ID |
 | OneDrive, Dropbox, Box, pCloud, Yandex.Disk | ✅ OAuth2 + PKCE with **your own Client ID** (see below), or paste tokens |
 | Nextcloud, ownCloud, WebDAV | ✅ server + username + password/app-password |
 | SFTP (ssh/scp) | ✅ password or private-key file |
