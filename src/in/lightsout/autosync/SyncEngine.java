@@ -8,12 +8,60 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 public class SyncEngine {
-    public interface Progress { void onProgress(String msg); }
+    public interface Progress {
+        void onProgress(String msg);
+        default void onDetail(int doneFiles,int totalFiles,long doneBytes,long totalBytes,String current){}
+    }
+    public static class Action {
+        public String kind, rel; public long size;
+        LocalTree.Node ln; Remote.Entry re;
+        Action(String k,String r,long sz,LocalTree.Node l,Remote.Entry e){kind=k;rel=r;size=sz;ln=l;re=e;}
+    }
+    public static class Plan {
+        public int upload, download, deleteLocal, deleteRemote, skipped, excluded, remoteFiles, localFiles;
+        public long uploadBytes, downloadBytes, skippedBytes;
+        public List<String> remoteFolders=new ArrayList<>(), uploadList=new ArrayList<>(),
+            downloadList=new ArrayList<>(), skippedList=new ArrayList<>(), deleteList=new ArrayList<>();
+        final List<Action> actions=new ArrayList<>();
+        final JSONObject seedSnap=new JSONObject();
+        public int totalFiles(){ return upload+download+deleteLocal+deleteRemote; }
+        public long totalBytes(){ return uploadBytes+downloadBytes; }
+        public String text(){
+            StringBuilder b=new StringBuilder();
+            b.append("Already in cloud: ").append(remoteFiles).append(" files");
+            if(!remoteFolders.isEmpty()){
+                b.append("\nFolders already there: ");
+                int n=Math.min(remoteFolders.size(),12);
+                for(int i=0;i<n;i++){ if(i>0)b.append(", "); b.append(remoteFolders.get(i)); }
+                if(remoteFolders.size()>n) b.append(" … +").append(remoteFolders.size()-n).append(" more");
+            }
+            b.append("\n\n✓ Already synced — will skip: ").append(skipped)
+             .append(" files / ").append(MainActivity.fmtBytes(skippedBytes));
+            b.append("\n⬆ To upload: ").append(upload).append(" files / ").append(MainActivity.fmtBytes(uploadBytes));
+            b.append("\n⬇ To download: ").append(download).append(" files / ").append(MainActivity.fmtBytes(downloadBytes));
+            b.append("\n🗑 To delete: ").append(deleteLocal+deleteRemote).append(" files")
+             .append(" (device ").append(deleteLocal).append(", cloud ").append(deleteRemote).append(")");
+            if(excluded>0) b.append("\nExcluded by rules/size: ").append(excluded).append(" files");
+            appendList(b,"\n\nWill upload:",uploadList);
+            appendList(b,"\n\nWill download:",downloadList);
+            appendList(b,"\n\nAlready there (skip):",skippedList);
+            appendList(b,"\n\nWill delete:",deleteList);
+            return b.toString();
+        }
+        private static void appendList(StringBuilder b,String title,List<String> l){
+            if(l.isEmpty()) return;
+            b.append(title);
+            int n=Math.min(l.size(),15);
+            for(int i=0;i<n;i++) b.append("\n  ").append(l.get(i));
+            if(l.size()>n) b.append("\n  … +").append(l.size()-n).append(" more");
+        }
+    }
     public static class Result {
         public int uploaded, downloaded, deletedLocal, deletedRemote, skipped, errors;
-        public long bytesUp, bytesDown;
+        public long bytesUp, bytesDown, skippedBytes;
         public String summary(){
             return "Upload "+uploaded+" files, Download "+downloaded+" files, "
+                +"Skipped (already synced) "+skipped+" files, "
                 +"Deleted in device "+deletedLocal+", Deleted in cloud "+deletedRemote
                 +(errors>0?", Errors "+errors:"");
         }
@@ -33,6 +81,7 @@ public class SyncEngine {
         }
     }
     private final Context ctx; private final Store store; private final Progress progress;
+    private boolean quiet=false; private long lastProgWrite=0;
     public SyncEngine(Context ctx,Progress p){ this.ctx=ctx; store=new Store(ctx); progress=p; }
     private void say(String m){ if(progress!=null) progress.onProgress(m); }
     private void log(String m){
@@ -52,7 +101,7 @@ public class SyncEngine {
                 Result r=syncPair(p);
                 total.uploaded+=r.uploaded; total.downloaded+=r.downloaded;
                 total.deletedLocal+=r.deletedLocal; total.deletedRemote+=r.deletedRemote;
-                total.skipped+=r.skipped; total.errors+=r.errors;
+                total.skipped+=r.skipped; total.skippedBytes+=r.skippedBytes; total.errors+=r.errors;
                 total.bytesUp+=r.bytesUp; total.bytesDown+=r.bytesDown;
             }catch(Exception e){
                 total.errors++;
@@ -68,6 +117,7 @@ public class SyncEngine {
         status.put("uploaded",total.uploaded); status.put("downloaded",total.downloaded);
         status.put("deletedLocal",total.deletedLocal); status.put("deletedRemote",total.deletedRemote);
         status.put("bytesUp",total.bytesUp); status.put("bytesDown",total.bytesDown);
+        status.put("skipped",total.skipped); status.put("skippedBytes",total.skippedBytes);
         status.put("errors",errors.toString());
         store.saveStatus(status);
         log("Sync finished: "+total.summary());
@@ -87,7 +137,7 @@ public class SyncEngine {
     }
     private void excluded(String rel,Models.Settings s,Result r){
         r.skipped++;
-        if(!s.hideExclusions) log("Excluded by name/hidden rule: "+rel);
+        if(!quiet&&!s.hideExclusions) log("Excluded by name/hidden rule: "+rel);
     }
     private static List<String> lines(String s){
         List<String> out=new ArrayList<>();
@@ -153,117 +203,207 @@ public class SyncEngine {
         if(mtA==0||mtB==0) return true;
         return Math.abs(mtA-mtB)<=2000;
     }
+    /** Already-there detection: same path+size counts as identical (skip, never
+        re-upload) unless our snapshot shows the local file changed since last sync. */
+    private static boolean identical(String rel,LocalTree.Node ln,Remote.Entry re,JSONObject snap){
+        if(ln==null||re==null||ln.size!=re.size) return false;
+        if(same(ln.size,ln.mtime,re.size,re.mtime)) return true;
+        String old=snap.optString(rel,"");
+        if(old.isEmpty()) return true; // pre-existing in cloud, same size -> skip
+        return old.equals(sig(ln.size,ln.mtime))||old.equals(sig(re.size,re.mtime));
+    }
     private static String sig(long size,long mt){ return size+":"+mt; }
+
+    /** Scan local + remote and compute what a sync would do. No changes made. */
+    public Plan scanPair(Models.Pair p) throws Exception {
+        Models.Account acc=store.account(p.accountId);
+        if(acc==null) throw new Exception("Account missing for pair "+p.name);
+        if(p.localUri.isEmpty()) throw new Exception("Choose a local folder first");
+        quiet=true;
+        Remote remote=remoteFor(acc,store);
+        try{
+            remote.connect();
+            return buildPlan(p,remote,new Result());
+        } finally { quiet=false; remote.close(); }
+    }
+
+    private Plan buildPlan(Models.Pair p,Remote remote,Result r) throws Exception {
+        Models.Settings s=store.settings();
+        LocalTree local=new LocalTree(ctx,p.localUri);
+        Map<String,LocalTree.Node> localAll=local.scan(!p.excludeSubfolders);
+        Map<String,LocalTree.Node> L=new TreeMap<>();
+        for(LocalTree.Node n:localAll.values()){
+            if(n.rel.equals("/")||n.dir) continue;
+            if(included(p,n.rel,false,s,r)) L.put(n.rel,n);
+        }
+        Map<String,Remote.Entry> R=new TreeMap<>();
+        List<String> remoteDirs=new ArrayList<>();
+        String root=Remote.norm(p.remotePath);
+        List<Remote.Entry> listing;
+        try{ listing=remote.listRecursive(root); }
+        catch(Exception e){ listing=new ArrayList<>(); } // remote folder may not exist yet
+        for(Remote.Entry e:listing){
+            String rel=root.equals("/")?e.path:e.path.substring(Math.min(root.length(),e.path.length()));
+            if(rel.isEmpty()) continue;
+            if(e.dir){ remoteDirs.add(rel); continue; }
+            if(included(p,rel,false,s,r)) R.put(rel,e);
+        }
+        JSONObject snap=store.snapshot(p.id);
+        Plan plan=new Plan();
+        plan.localFiles=L.size(); plan.remoteFiles=R.size();
+        Collections.sort(remoteDirs); plan.remoteFolders=remoteDirs;
+        plan.excluded=r.skipped;
+        Set<String> all=new TreeSet<>(); all.addAll(L.keySet()); all.addAll(R.keySet());
+        for(String rel:all){
+            LocalTree.Node ln=L.get(rel); Remote.Entry re=R.get(rel);
+            if(s.maxFileMB>0){
+                long sz=ln!=null?ln.size:(re!=null?re.size:0);
+                if(sz>s.maxFileMB*1024*1024){ plan.excluded++; continue; }
+            }
+            boolean ident=identical(rel,ln,re,snap);
+            switch(p.method){
+                case "Upload only": {
+                    if(ln==null) break;
+                    String old=snap.optString(rel,"");
+                    if(old.equals(sig(ln.size,ln.mtime))||ident) skip(plan,rel,ln.size,ln,re,sig(ln.size,ln.mtime));
+                    else addUp(plan,rel,ln,re);
+                    break; }
+                case "Upload then delete": {
+                    if(ln==null) break;
+                    if(ident) skip(plan,rel,ln.size,ln,re,null);
+                    else addUp(plan,rel,ln,re);
+                    addDelLocal(plan,rel,ln,re);
+                    break; }
+                case "Upload mirror": {
+                    if(ln!=null){ if(ident) skip(plan,rel,ln.size,ln,re,null); else addUp(plan,rel,ln,re); }
+                    if(ln==null&&re!=null) addDelRemote(plan,rel,ln,re);
+                    break; }
+                case "Download only": {
+                    if(re==null) break;
+                    String old=snap.optString(rel,"");
+                    if(old.equals(sig(re.size,re.mtime))||ident) skip(plan,rel,re.size,ln,re,sig(re.size,re.mtime));
+                    else addDown(plan,rel,ln,re);
+                    break; }
+                case "Download then delete": {
+                    if(re==null) break;
+                    if(ident) skip(plan,rel,re.size,ln,re,null);
+                    else addDown(plan,rel,ln,re);
+                    addDelRemote(plan,rel,ln,re);
+                    break; }
+                case "Download mirror": {
+                    if(re!=null){ if(ident) skip(plan,rel,re.size,ln,re,null); else addDown(plan,rel,ln,re); }
+                    if(re==null&&ln!=null) addDelLocal(plan,rel,ln,re);
+                    break; }
+                default: { // Two-way
+                    boolean inSnap=snap.has(rel);
+                    if(ln!=null&&re!=null){
+                        if(ident) skip(plan,rel,ln.size,ln,re,sig(ln.size,Math.max(ln.mtime,re.mtime)));
+                        else if(ln.mtime>=re.mtime) addUp(plan,rel,ln,re);
+                        else addDown(plan,rel,ln,re);
+                    } else if(ln!=null){
+                        if(inSnap) addDelLocal(plan,rel,ln,re); else addUp(plan,rel,ln,re);
+                    } else if(re!=null){
+                        if(inSnap) addDelRemote(plan,rel,ln,re); else addDown(plan,rel,ln,re);
+                    }
+                }
+            }
+        }
+        return plan;
+    }
+    private void skip(Plan plan,String rel,long size,LocalTree.Node ln,Remote.Entry re,String seed) throws Exception {
+        plan.skipped++; plan.skippedBytes+=size; plan.skippedList.add(rel);
+        if(seed!=null) plan.seedSnap.put(rel,seed);
+    }
+    private void addUp(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
+        plan.upload++; plan.uploadBytes+=ln.size; plan.uploadList.add(rel);
+        plan.actions.add(new Action("upload",rel,ln.size,ln,re));
+    }
+    private void addDown(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
+        plan.download++; plan.downloadBytes+=re.size; plan.downloadList.add(rel);
+        plan.actions.add(new Action("download",rel,re.size,ln,re));
+    }
+    private void addDelLocal(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
+        plan.deleteLocal++; plan.deleteList.add(rel+" (device)");
+        plan.actions.add(new Action("deleteLocal",rel,0,ln,re));
+    }
+    private void addDelRemote(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
+        plan.deleteRemote++; plan.deleteList.add(rel+" (cloud)");
+        plan.actions.add(new Action("deleteRemote",rel,0,ln,re));
+    }
+
+    private void reportProgress(Plan plan,int doneFiles,long doneBytes,String current){
+        int total=plan.totalFiles(); long totalB=plan.totalBytes();
+        long leftB=Math.max(0,totalB-doneBytes);
+        say("Syncing "+doneFiles+"/"+total+" files • "+MainActivity.fmtBytes(doneBytes)
+            +" / "+MainActivity.fmtBytes(totalB)+" • "+MainActivity.fmtBytes(leftB)+" left"
+            +(current.isEmpty()?"":" • "+current));
+        if(progress!=null) progress.onDetail(doneFiles,total,doneBytes,totalB,current);
+        long now=System.currentTimeMillis();
+        if(now-lastProgWrite>400||doneFiles>=total){
+            lastProgWrite=now;
+            try{
+                JSONObject st=store.status();
+                st.put("progDoneFiles",doneFiles); st.put("progTotalFiles",total);
+                st.put("progDoneBytes",doneBytes); st.put("progTotalBytes",totalB);
+                st.put("progCurrent",current); st.put("progSkipped",plan.skipped);
+                store.saveStatus(st);
+            }catch(Exception ignored){}
+        }
+    }
 
     public Result syncPair(Models.Pair p) throws Exception {
         Models.Account acc=store.account(p.accountId);
         if(acc==null) throw new Exception("Account missing for pair "+p.name);
         if(p.localUri.isEmpty()) throw new Exception("Local folder not set for pair "+p.name);
-        Models.Settings s=store.settings();
         Result r=new Result();
-        say("Syncing "+(p.name.isEmpty()?p.remotePath:p.name)+" …");
+        say("Scanning "+(p.name.isEmpty()?p.remotePath:p.name)+" …");
         log("Sync started: "+p.name+" ("+p.method+") "+p.localName+" ⇄ "+acc.provider+" "+p.remotePath);
         Remote remote=remoteFor(acc,store);
         try{
             remote.connect();
             remote.mkdirs(p.remotePath);
+            Plan plan=buildPlan(p,remote,r);
+            r.skipped+=plan.skipped; r.skippedBytes+=plan.skippedBytes;
+            log("Scan: upload "+plan.upload+" ("+MainActivity.fmtBytes(plan.uploadBytes)+"), download "
+                +plan.download+" ("+MainActivity.fmtBytes(plan.downloadBytes)+"), skip already synced "
+                +plan.skipped+", delete "+(plan.deleteLocal+plan.deleteRemote));
+            say("Scan done: "+plan.upload+" to upload, "+plan.download+" to download, "
+                +plan.skipped+" already synced (skip)");
             LocalTree local=new LocalTree(ctx,p.localUri);
-            Map<String,LocalTree.Node> localAll=local.scan(!p.excludeSubfolders);
-            Map<String,LocalTree.Node> L=new TreeMap<>();
-            for(LocalTree.Node n:localAll.values()){
-                if(n.rel.equals("/")||n.dir) continue;
-                if(included(p,n.rel,false,s,r)) L.put(n.rel,n);
-            }
-            Map<String,Remote.Entry> R=new TreeMap<>();
-            String root=Remote.norm(p.remotePath);
-            for(Remote.Entry e:remote.listRecursive(root)){
-                String rel=root.equals("/")?e.path:e.path.substring(root.length());
-                if(rel.isEmpty()) continue;
-                if(e.dir) continue;
-                if(included(p,rel,false,s,r)) R.put(rel,e);
-            }
+            local.scan(!p.excludeSubfolders);
             JSONObject snap=store.snapshot(p.id);
-            JSONObject newSnap=new JSONObject();
-            Set<String> all=new TreeSet<>(); all.addAll(L.keySet()); all.addAll(R.keySet());
-            // paths only in snapshot = deleted on both sides, nothing to do
-            for(String rel:all){
-                LocalTree.Node ln=L.get(rel); Remote.Entry re=R.get(rel);
-                String remotePath=Remote.join(root,rel.substring(1));
-                if(s.maxFileMB>0){
-                    long sz=ln!=null?ln.size:(re!=null?re.size:0);
-                    if(sz>s.maxFileMB*1024*1024){ r.skipped++; log("Skipped (over size limit): "+rel); continue; }
-                }
+            JSONObject newSnap=new JSONObject(plan.seedSnap.toString());
+            String root=Remote.norm(p.remotePath);
+            int doneFiles=0; long doneBytes=0;
+            reportProgress(plan,0,0,"");
+            for(Action a:plan.actions){
+                String remotePath=Remote.join(root,a.rel.substring(1));
+                reportProgress(plan,doneFiles,doneBytes,a.rel);
                 try{
-                    switch(p.method){
-                        case "Upload only": {
-                            if(ln==null) break;
-                            String old=snap.optString(rel,"");
-                            if(old.equals(sig(ln.size,ln.mtime))){ newSnap.put(rel,old); break; }
-                            if(re!=null&&same(ln.size,ln.mtime,re.size,re.mtime)){ newSnap.put(rel,sig(ln.size,ln.mtime)); break; }
-                            upload(local,ln,remote,remotePath,r); newSnap.put(rel,sig(ln.size,ln.mtime)); break; }
-                        case "Upload then delete": {
-                            if(ln==null) break;
-                            if(re==null||!same(ln.size,ln.mtime,re.size,re.mtime)) upload(local,ln,remote,remotePath,r);
-                            local.delete(ln); r.deletedLocal++; log("Moved to cloud: "+rel); break; }
-                        case "Upload mirror": {
-                            if(ln!=null&&(re==null||!same(ln.size,ln.mtime,re.size,re.mtime)))
-                                upload(local,ln,remote,remotePath,r);
-                            if(ln==null&&re!=null){ remote.delete(remotePath,false); r.deletedRemote++; log("Deleted in cloud: "+rel); }
-                            break; }
-                        case "Download only": {
-                            if(re==null) break;
-                            String old=snap.optString(rel,"");
-                            if(old.equals(sig(re.size,re.mtime))){ newSnap.put(rel,old); break; }
-                            if(ln!=null&&same(ln.size,ln.mtime,re.size,re.mtime)){ newSnap.put(rel,sig(re.size,re.mtime)); break; }
-                            download(local,rel,remote,remotePath,r); newSnap.put(rel,sig(re.size,re.mtime)); break; }
-                        case "Download then delete": {
-                            if(re==null) break;
-                            if(ln==null||!same(ln.size,ln.mtime,re.size,re.mtime)) download(local,rel,remote,remotePath,r);
-                            remote.delete(remotePath,false); r.deletedRemote++; log("Moved to device: "+rel); break; }
-                        case "Download mirror": {
-                            if(re!=null&&(ln==null||!same(ln.size,ln.mtime,re.size,re.mtime)))
-                                download(local,rel,remote,remotePath,r);
-                            if(re==null&&ln!=null){ local.delete(ln); r.deletedLocal++; log("Deleted in device: "+rel); }
-                            break; }
-                        default: { // Two-way
-                            boolean inSnap=snap.has(rel);
-                            if(ln!=null&&re!=null){
-                                if(same(ln.size,ln.mtime,re.size,re.mtime)){
-                                    newSnap.put(rel,sig(ln.size,Math.max(ln.mtime,re.mtime)));
-                                } else if(ln.mtime>=re.mtime){
-                                    upload(local,ln,remote,remotePath,r);
-                                    newSnap.put(rel,sig(ln.size,ln.mtime));
-                                } else {
-                                    download(local,rel,remote,remotePath,r);
-                                    newSnap.put(rel,sig(re.size,re.mtime));
-                                }
-                            } else if(ln!=null){
-                                if(inSnap){ // deleted in cloud -> delete in device
-                                    local.delete(ln); r.deletedLocal++; log("Deleted in device (deleted in cloud): "+rel);
-                                } else {
-                                    upload(local,ln,remote,remotePath,r);
-                                    newSnap.put(rel,sig(ln.size,ln.mtime));
-                                }
-                            } else if(re!=null){
-                                if(inSnap){
-                                    remote.delete(remotePath,false); r.deletedRemote++;
-                                    log("Deleted in cloud (deleted in device): "+rel);
-                                } else {
-                                    download(local,rel,remote,remotePath,r);
-                                    newSnap.put(rel,sig(re.size,re.mtime));
-                                }
-                            }
-                        }
+                    switch(a.kind){
+                        case "upload":
+                            upload(local,a.ln,remote,remotePath,r);
+                            newSnap.put(a.rel,sig(a.ln.size,a.ln.mtime)); break;
+                        case "download":
+                            download(local,a.rel,remote,remotePath,a.size,r);
+                            newSnap.put(a.rel,sig(a.re.size,a.re.mtime)); break;
+                        case "deleteLocal":
+                            if(a.ln!=null) local.delete(a.ln);
+                            r.deletedLocal++; log("Deleted in device: "+a.rel); break;
+                        case "deleteRemote":
+                            remote.delete(remotePath,false);
+                            r.deletedRemote++; log("Deleted in cloud: "+a.rel); break;
                     }
+                    doneBytes+=a.size;
                 }catch(Exception e){
-                    r.errors++; log("ERROR "+rel+": "+e.getMessage());
-                    // keep old snapshot entry so the file is retried next sync
-                    if(snap.has(rel)) newSnap.put(rel,snap.optString(rel));
+                    r.errors++; log("ERROR "+a.rel+": "+e.getMessage());
+                    if(snap.has(a.rel)) newSnap.put(a.rel,snap.optString(a.rel));
                 }
+                doneFiles++;
+                reportProgress(plan,doneFiles,doneBytes,a.rel);
             }
             if(p.deleteEmpty) local.deleteEmptyDirs();
             store.saveSnapshot(p.id,newSnap);
-            // refresh quota cache for Overview
             try{
                 long[] q=remote.quota();
                 if(q!=null){
@@ -278,13 +418,11 @@ public class SyncEngine {
         } finally { remote.close(); }
     }
     private void upload(LocalTree local,LocalTree.Node ln,Remote remote,String remotePath,Result r) throws Exception {
-        say("Uploading "+ln.rel);
         try(InputStream in=local.open(ln)){ remote.upload(remotePath,in,ln.size); }
         r.uploaded++; r.bytesUp+=ln.size; log("Uploaded "+ln.rel);
     }
-    private void download(LocalTree local,String rel,Remote remote,String remotePath,Result r) throws Exception {
-        say("Downloading "+rel);
+    private void download(LocalTree local,String rel,Remote remote,String remotePath,long size,Result r) throws Exception {
         try(InputStream in=remote.download(remotePath)){ local.write(rel,in); }
-        r.downloaded++; log("Downloaded "+rel);
+        r.downloaded++; r.bytesDown+=size; log("Downloaded "+rel);
     }
 }
