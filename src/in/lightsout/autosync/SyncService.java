@@ -27,9 +27,20 @@ public class SyncService extends Service {
         new Thread(()->{
             String result;
             try{
-                SyncEngine.Result r=new SyncEngine(this,msg->{
-                    try{ nm.notify(1,builder("sync","Lights Autosync",msg,true).build()); }
-                    catch(Exception ignored){}
+                SyncEngine.Result r=new SyncEngine(this,new SyncEngine.Progress(){
+                    public void onProgress(String msg){
+                        try{ nm.notify(1,builder("sync","Lights Autosync",msg,true).build()); }
+                        catch(Exception ignored){}
+                    }
+                    public void onDetail(int done,int total,long doneB,long totalB,String current){
+                        try{
+                            Notification.Builder nb=builder("sync","Lights Autosync",
+                                done+"/"+total+" files • "+MainActivity.fmtBytes(Math.max(0,totalB-doneB))
+                                +" left"+(current.isEmpty()?"":" • "+current),true);
+                            nb.setProgress(Math.max(1,total),done,false);
+                            nm.notify(1,nb.build());
+                        }catch(Exception ignored){}
+                    }
                 }).syncAll(false);
                 result=r.summary();
             }catch(Exception e){ result="Sync failed: "+e.getMessage(); }
