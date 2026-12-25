@@ -79,7 +79,7 @@ public class WebDavRemote implements Remote {
         if(c.getResponseCode()>=400) throw new Exception("Download "+path+" failed: "+c.getResponseCode());
         return c.getInputStream();
     }
-    public void upload(String path,InputStream in,long size) throws Exception {
+    public boolean upload(String path,InputStream in,long size) throws Exception {
         mkdirs(Remote.parent(path));
         HttpURLConnection c=(HttpURLConnection)new URL(url(path)).openConnection();
         c.setRequestMethod("PUT"); c.setDoOutput(true);
@@ -89,6 +89,7 @@ public class WebDavRemote implements Remote {
         try(OutputStream o=c.getOutputStream()){ Http.copy(in,o); }
         int code=c.getResponseCode();
         if(code>=400) throw new Exception("Upload "+path+" failed: "+code);
+        return true;
     }
     public void mkdirs(String path) throws Exception {
         path=Remote.norm(path); if(path.equals("/")) return;
