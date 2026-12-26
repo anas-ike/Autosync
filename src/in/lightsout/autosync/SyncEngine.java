@@ -20,6 +20,7 @@ public class SyncEngine {
     public interface Progress {
         void onProgress(String msg);
         default void onDetail(int doneFiles,int totalFiles,long doneBytes,long totalBytes,String current){}
+        default void onSpeed(long bytesPerSec,long etaSec,int activeFiles){}
     }
     public static class Action {
         public String kind, rel; public long size;
@@ -392,21 +393,67 @@ public class SyncEngine {
         plan.actions.add(new Action("deleteRemote",rel,0,ln,re));
     }
 
-    private void reportProgress(Plan plan,int doneFiles,long doneBytes,String current){
-        int total=plan.totalFiles(); long totalB=plan.totalBytes();
-        long leftB=Math.max(0,totalB-doneBytes);
-        say("Syncing "+doneFiles+"/"+total+" files • "+MainActivity.fmtBytes(doneBytes)
-            +" / "+MainActivity.fmtBytes(totalB)+" • "+MainActivity.fmtBytes(leftB)+" left"
-            +(current.isEmpty()?"":" • "+current));
-        if(progress!=null) progress.onDetail(doneFiles,total,doneBytes,totalB,current);
+    // ---- parallel transfer state (one pair at a time, workers inside it) ----
+    private final java.util.concurrent.atomic.AtomicInteger doneFilesA=new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicLong doneBytesA=new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicInteger activeA=new java.util.concurrent.atomic.AtomicInteger();
+    private volatile long transferStartMs=0, lastSpeedBytes=0, lastSpeedMs=0;
+    private volatile double speedBps=0;
+    private volatile boolean pairStopped=false;
+    private volatile long lastToggleCheckMs=0;
+    private String currentPairId="";
+
+    private boolean stopped(){
+        if(pairStopped) return true;
         long now=System.currentTimeMillis();
-        if(now-lastProgWrite>400||doneFiles>=total){
+        if(now-lastToggleCheckMs>1000){
+            lastToggleCheckMs=now;
+            if(!pairStillEnabled(currentPairId)) pairStopped=true;
+        }
+        return pairStopped;
+    }
+    /** Counting stream: byte progress + abort when pair turned OFF. */
+    private class Counting extends java.io.FilterInputStream {
+        long count=0;
+        Counting(InputStream in){ super(in); }
+        public int read(byte[] b,int off,int len) throws java.io.IOException {
+            int n=super.read(b,off,len);
+            if(n>0){ count+=n; doneBytesA.addAndGet(n);
+                if(stopped()) throw new java.io.IOException("Sync stopped: pair turned OFF"); }
+            return n;
+        }
+        public int read() throws java.io.IOException {
+            int n=super.read(); if(n>=0){ count++; doneBytesA.incrementAndGet(); } return n;
+        }
+    }
+    private void reportProgress(Plan plan,String current){
+        int done=doneFilesA.get(); long doneB=Math.min(doneBytesA.get(),plan.totalBytes());
+        int total=plan.totalFiles(); long totalB=plan.totalBytes();
+        long now=System.currentTimeMillis();
+        if(transferStartMs>0&&now-lastSpeedMs>=500){
+            double inst=(doneBytesA.get()-lastSpeedBytes)*1000.0/Math.max(1,now-lastSpeedMs);
+            speedBps=speedBps==0?inst:speedBps*0.6+inst*0.4; // smoothed
+            lastSpeedBytes=doneBytesA.get(); lastSpeedMs=now;
+        }
+        long eta=(speedBps>1024&&totalB>doneB)?(long)((totalB-doneB)/speedBps):-1;
+        say("Syncing "+done+"/"+total+" files • "+MainActivity.fmtBytes(doneB)
+            +" / "+MainActivity.fmtBytes(totalB)+" • "+MainActivity.fmtBytes(Math.max(0,totalB-doneB))+" left"
+            +(speedBps>1024?" • "+MainActivity.fmtBytes((long)speedBps)+"/s":"")
+            +(eta>0?" • ETA "+eta+"s":"")
+            +(current.isEmpty()?"":" • "+current));
+        if(progress!=null){
+            progress.onDetail(done,total,doneB,totalB,current);
+            progress.onSpeed((long)speedBps,eta,activeA.get());
+        }
+        if(now-lastProgWrite>500||done>=total){
             lastProgWrite=now;
             try{
                 JSONObject st=store.status();
-                st.put("progDoneFiles",doneFiles); st.put("progTotalFiles",total);
-                st.put("progDoneBytes",doneBytes); st.put("progTotalBytes",totalB);
+                st.put("progDoneFiles",done); st.put("progTotalFiles",total);
+                st.put("progDoneBytes",doneB); st.put("progTotalBytes",totalB);
                 st.put("progCurrent",current); st.put("progSkipped",plan.skipped);
+                st.put("progSpeedBps",(long)speedBps); st.put("progEtaSec",eta);
+                st.put("progActive",activeA.get());
                 store.saveStatus(st);
             }catch(Exception ignored){}
         }
@@ -436,59 +483,102 @@ public class SyncEngine {
             JSONObject snap=store.snapshot(p.id);
             JSONObject newSnap=new JSONObject(plan.seedSnap.toString());
             String root=Remote.norm(p.remotePath);
-            int doneFiles=0; long doneBytes=0;
-            reportProgress(plan,0,0,"");
-            long lastSnapSave=0;
-            for(Action a:plan.actions){
-                if(!pairStillEnabled(p.id)){
-                    log("Sync stopped: pair turned OFF — "+p.name);
-                    say("Pair turned off — sync stopped");
-                    break;
-                }
-                String remotePath=Remote.join(root,a.rel.substring(1));
-                reportProgress(plan,doneFiles,doneBytes,a.rel);
-                Exception lastErr=null; boolean ok=false;
-                int maxAttempts=(a.kind.equals("upload")||a.kind.equals("download"))?3:1;
-                for(int attempt=1;attempt<=maxAttempts&&!ok;attempt++){
-                    try{
-                        switch(a.kind){
-                            case "upload":
-                                upload(local,a.ln,remote,remotePath,r,forceReupload);
-                                newSnap.put(a.rel,sig(a.ln.size,a.ln.mtime)); break;
-                            case "download":
-                                download(local,a.rel,remote,remotePath,a.size,r);
-                                newSnap.put(a.rel,sig(a.re.size,a.re.mtime)); break;
-                            case "deleteLocal":
-                                if(a.ln!=null) local.delete(a.ln);
-                                r.deletedLocal++; log("Deleted in device: "+a.rel); break;
-                            case "deleteRemote":
-                                remote.delete(remotePath,false);
-                                r.deletedRemote++; log("Deleted in cloud: "+a.rel); break;
-                        }
-                        ok=true;
-                    }catch(Exception e){
-                        lastErr=e;
-                        if(attempt<maxAttempts){
-                            log("Retry "+attempt+"/"+(maxAttempts-1)+" "+a.rel+": "+cleanMsg(e));
-                            try{ Thread.sleep(attempt==1?2000:6000); }catch(InterruptedException ie){ Thread.currentThread().interrupt(); break; }
-                        }
-                    }
-                }
-                if(ok){
-                    doneBytes+=a.size;
-                    // Persist snapshot as we go: an interrupted sync must not
-                    // re-upload files that already succeeded.
-                    long nowMs=System.currentTimeMillis();
-                    if(nowMs-lastSnapSave>2000){ lastSnapSave=nowMs; store.saveSnapshot(p.id,newSnap); }
-                }else{
-                    r.errors++; log("ERROR "+a.rel+": "+cleanMsg(lastErr));
-                    if(snap.has(a.rel)) newSnap.put(a.rel,snap.optString(a.rel));
-                }
-                doneFiles++;
-                reportProgress(plan,doneFiles,doneBytes,a.rel);
+
+            // Parallel workers for cloud (stateless HTTP). Stateful single-
+            // connection providers (FTP/SFTP/SMB/WebDAV/SAF) stay sequential.
+            int workers=(remote instanceof CloudRemote)?store.settings().parallelTransfers:1;
+            workers=Math.max(1,Math.min(8,workers));
+            List<Action> transfers=new ArrayList<>(), deletes=new ArrayList<>();
+            for(Action a:plan.actions)
+                (a.kind.equals("upload")||a.kind.equals("download")?transfers:deletes).add(a);
+
+            // Create the remote folder tree once upfront (parallel), so workers
+            // never race to create the same folder or re-resolve paths per file.
+            if(workers>1){
+                Set<String> parents=new TreeSet<>();
+                for(Action a:transfers) if(a.kind.equals("upload"))
+                    parents.add(Remote.parent(Remote.join(root,a.rel.substring(1))));
+                java.util.concurrent.ExecutorService mp=
+                    java.util.concurrent.Executors.newFixedThreadPool(workers);
+                List<java.util.concurrent.Future<?>> mf=new ArrayList<>();
+                for(String par:parents){ final String pp=par;
+                    mf.add(mp.submit(()->{ remote.mkdirs(pp); return null; })); }
+                for(java.util.concurrent.Future<?> f:mf)
+                    try{ f.get(); }catch(Exception ignored){ /* per-file retry surfaces it */ }
+                mp.shutdownNow();
             }
-            if(p.deleteEmpty) local.deleteEmptyDirs();
-            store.saveSnapshot(p.id,newSnap);
+            log("Transferring with "+workers+" parallel connection"+(workers==1?"":"s"));
+
+            doneFilesA.set(0); doneBytesA.set(0); activeA.set(0);
+            pairStopped=false; currentPairId=p.id; lastToggleCheckMs=System.currentTimeMillis();
+            transferStartMs=System.currentTimeMillis(); lastSpeedMs=transferStartMs;
+            lastSpeedBytes=0; speedBps=0;
+            reportProgress(plan,"");
+            Set<String> failedRels=java.util.Collections.synchronizedSet(new HashSet<>());
+            Object snapLock=new Object(), resultLock=new Object();
+            long[] lastSnapSave={0};
+            // Adaptive limit: rate-limiting permanently shrinks concurrency.
+            java.util.concurrent.atomic.AtomicInteger limit=
+                new java.util.concurrent.atomic.AtomicInteger(workers);
+            java.util.concurrent.ExecutorService pool=
+                java.util.concurrent.Executors.newFixedThreadPool(workers);
+            List<java.util.concurrent.Future<?>> futs=new ArrayList<>();
+            for(Action a:transfers){
+                futs.add(pool.submit(()->{
+                    if(stopped()){ doneFilesA.incrementAndGet(); return null; }
+                    boolean acquired=false;
+                    try{
+                        // Wait for a slot under the (possibly shrunk) limit.
+                        while(!stopped()){
+                            int cur=activeA.get();
+                            if(cur<limit.get()&&activeA.compareAndSet(cur,cur+1)){ acquired=true; break; }
+                            Thread.sleep(100);
+                        }
+                        if(acquired) runTransfer(a,p,local,remote,root,r,forceReupload,snap,newSnap,
+                            snapLock,resultLock,lastSnapSave,failedRels,limit,plan);
+                    }catch(InterruptedException ie){ Thread.currentThread().interrupt(); }
+                    finally{
+                        if(acquired) activeA.decrementAndGet();
+                        doneFilesA.incrementAndGet();
+                        reportProgress(plan,a.rel);
+                    }
+                    return null;
+                }));
+            }
+            for(java.util.concurrent.Future<?> f:futs)
+                try{ f.get(); }catch(Exception ignored){}
+            pool.shutdownNow();
+            if(pairStopped){
+                log("Sync stopped: pair turned OFF — "+p.name);
+                say("Pair turned off — sync stopped");
+            } else {
+                // Deletes after transfers, and never delete the source of a
+                // transfer that failed (upload-then-delete / download-then-delete).
+                for(Action a:deletes){
+                    if(stopped()) break;
+                    String remotePath=Remote.join(root,a.rel.substring(1));
+                    try{
+                        if(failedRels.contains(a.rel)){
+                            log("Delete skipped (transfer failed): "+a.rel);
+                        } else if(a.kind.equals("deleteLocal")){
+                            if(a.ln!=null) local.delete(a.ln);
+                            synchronized(resultLock){ r.deletedLocal++; }
+                            log("Deleted in device: "+a.rel);
+                        } else {
+                            remote.delete(remotePath,false);
+                            synchronized(resultLock){ r.deletedRemote++; }
+                            log("Deleted in cloud: "+a.rel);
+                        }
+                    }catch(Exception e){
+                        synchronized(resultLock){ r.errors++; }
+                        log("ERROR "+a.rel+": "+cleanMsg(e));
+                    }
+                    doneFilesA.incrementAndGet();
+                    reportProgress(plan,a.rel);
+                }
+            }
+            if(p.deleteEmpty&&!pairStopped) local.deleteEmptyDirs();
+            synchronized(snapLock){ store.saveSnapshot(p.id,newSnap); }
             try{
                 long[] q=remote.quota();
                 if(q!=null){
@@ -502,16 +592,73 @@ public class SyncEngine {
             return r;
         } finally { remote.close(); }
     }
-    private void upload(LocalTree local,LocalTree.Node ln,Remote remote,String remotePath,Result r,boolean force) throws Exception {
-        boolean did;
-        try(InputStream in=local.open(ln)){
-            did=force?remote.uploadForce(remotePath,in,ln.size):remote.upload(remotePath,in,ln.size);
+    private void runTransfer(Action a,Models.Pair p,LocalTree local,Remote remote,String root,
+            Result r,boolean force,JSONObject snap,JSONObject newSnap,Object snapLock,
+            Object resultLock,long[] lastSnapSave,Set<String> failedRels,
+            java.util.concurrent.atomic.AtomicInteger limit,Plan plan){
+        String remotePath=Remote.join(root,a.rel.substring(1));
+        Exception lastErr=null; boolean ok=false;
+        for(int attempt=1;attempt<=3&&!ok&&!stopped();attempt++){
+            Counting counting=null;
+            try{
+                if(a.kind.equals("upload")){
+                    boolean did;
+                    try(InputStream in=(counting=new Counting(local.open(a.ln)))){
+                        did=force?remote.uploadForce(remotePath,in,a.ln.size)
+                                 :remote.upload(remotePath,in,a.ln.size);
+                    }
+                    synchronized(resultLock){
+                        if(did){ r.uploaded++; r.bytesUp+=a.ln.size; }
+                        else { r.skipped++; r.skippedBytes+=a.ln.size; }
+                    }
+                    if(!did) doneBytesA.addAndGet(a.ln.size); // skipped: counts as done
+                    log(did?"Uploaded "+a.rel:"Skipped (already in cloud): "+a.rel);
+                    synchronized(snapLock){ newSnap.put(a.rel,sig(a.ln.size,a.ln.mtime)); }
+                } else {
+                    try(InputStream in=(counting=new Counting(remote.download(remotePath)))){
+                        local.write(a.rel,in);
+                    }
+                    synchronized(resultLock){ r.downloaded++; r.bytesDown+=a.size; }
+                    log("Downloaded "+a.rel);
+                    synchronized(snapLock){ newSnap.put(a.rel,sig(a.re.size,a.re.mtime)); }
+                }
+                ok=true;
+            }catch(Exception e){
+                lastErr=e;
+                // Roll back this file's partial progress so retries don't inflate totals.
+                if(counting!=null) doneBytesA.addAndGet(-counting.count);
+                if(stopped()) break;
+                boolean rateLimited=e instanceof CloudRemote.HttpError
+                    &&(((CloudRemote.HttpError)e).code==429||((CloudRemote.HttpError)e).code==503);
+                if(rateLimited) limit.updateAndGet(v->Math.max(1,v-1)); // shrink for rest of sync
+                boolean retryable=!(e instanceof CloudRemote.HttpError)
+                    ||rateLimited||((CloudRemote.HttpError)e).code>=500
+                    ||((CloudRemote.HttpError)e).code==404;
+                if(attempt<3&&retryable){
+                    long waitMs=attempt==1?1000:3000;
+                    if(e instanceof CloudRemote.HttpError)
+                        waitMs=Math.max(waitMs,Math.min(60,((CloudRemote.HttpError)e).retryAfterSec)*1000L);
+                    log("Retry "+attempt+"/2 "+a.rel+": "+cleanMsg(e));
+                    try{ Thread.sleep(waitMs+(long)(Math.random()*500)); }
+                    catch(InterruptedException ie){ Thread.currentThread().interrupt(); break; }
+                } else break;
+            }
         }
-        if(did){ r.uploaded++; r.bytesUp+=ln.size; log("Uploaded "+ln.rel); }
-        else { r.skipped++; r.skippedBytes+=ln.size; log("Skipped (already in cloud): "+ln.rel); }
-    }
-    private void download(LocalTree local,String rel,Remote remote,String remotePath,long size,Result r) throws Exception {
-        try(InputStream in=remote.download(remotePath)){ local.write(rel,in); }
-        r.downloaded++; r.bytesDown+=size; log("Downloaded "+rel);
+        if(ok){
+            // Persist snapshot as files succeed (throttled): an interrupted
+            // sync must not re-upload files that already succeeded.
+            synchronized(snapLock){
+                long nowMs=System.currentTimeMillis();
+                if(nowMs-lastSnapSave[0]>2000){ lastSnapSave[0]=nowMs; store.saveSnapshot(p.id,newSnap); }
+            }
+        } else if(!pairStopped){
+            synchronized(resultLock){ r.errors++; }
+            failedRels.add(a.rel);
+            log("ERROR "+a.rel+": "+cleanMsg(lastErr));
+            synchronized(snapLock){
+                try{ if(snap.has(a.rel)) newSnap.put(a.rel,snap.optString(a.rel)); }
+                catch(Exception ignored){}
+            }
+        }
     }
 }

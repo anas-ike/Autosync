@@ -11,7 +11,26 @@ import java.util.*;
 /** Google Drive, OneDrive, Dropbox, Box, pCloud, Yandex.Disk REST APIs. */
 public class CloudRemote implements Remote {
     private final Models.Account a; private final Store store;
-    private final Map<String,String> idCache=new HashMap<>();
+    // Thread-safe caches shared by parallel transfer workers.
+    private final Map<String,String> idCache=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,List<Entry>> listCache=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Set<String> knownDirs=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Object mkdirLock=new Object(), tokenLock=new Object();
+    private volatile ByteProgress byteProgress;
+    public void setByteProgress(ByteProgress bp){ byteProgress=bp; }
+    private boolean progress(long delta){ ByteProgress bp=byteProgress; return bp==null||bp.onBytes(delta); }
+    /** HTTP error with status + Retry-After, for engine backoff/adaptive concurrency. */
+    public static class HttpError extends Exception {
+        public final int code; public final long retryAfterSec;
+        HttpError(int c,String msg,long ra){ super(msg); code=c; retryAfterSec=ra; }
+    }
+    private static long retryAfter(Map<String,List<String>> h){
+        if(h==null) return 0;
+        for(Map.Entry<String,List<String>> e:h.entrySet())
+            if(e.getKey()!=null&&e.getKey().equalsIgnoreCase("Retry-After")&&!e.getValue().isEmpty())
+                try{ return Long.parseLong(e.getValue().get(0).trim()); }catch(Exception ignored){}
+        return 0;
+    }
     public CloudRemote(Models.Account a,Store store){ this.a=a; this.store=store; }
     public void connect() throws Exception {
         if(!a.googleAccount.isEmpty()){
@@ -22,22 +41,36 @@ public class CloudRemote implements Remote {
     }
     private String tok(){ return a.accessToken; }
     private JSONObject call(String method,String url,JSONObject body) throws Exception {
-        Http.Resp r=Http.json(method,url,tok(),body);
-        if(r.code==401){
-            if(!a.googleAccount.isEmpty()){
-                GoogleAuth.invalidate(store.ctx,tok());
-                a.accessToken=GoogleAuth.fetchToken(store.ctx,a.googleAccount);
-            } else { OAuth.refresh(a); if(store!=null)store.upsertAccount(a); }
-            r=Http.json(method,url,tok(),body);
+        // Token fetched once at connect; refreshed only on 401, once even with
+        // parallel workers (double-checked under tokenLock). 429/503 back off
+        // honoring Retry-After instead of hammering the API.
+        for(int attempt=0;;attempt++){
+            String usedTok=tok();
+            Http.Resp r=Http.json(method,url,usedTok,body);
+            if(r.code==401&&attempt==0){
+                synchronized(tokenLock){
+                    if(tok().equals(usedTok)){ // another worker may have refreshed already
+                        if(!a.googleAccount.isEmpty()){
+                            GoogleAuth.invalidate(store.ctx,usedTok);
+                            a.accessToken=GoogleAuth.fetchToken(store.ctx,a.googleAccount);
+                        } else { OAuth.refresh(a); if(store!=null)store.upsertAccount(a); }
+                    }
+                }
+                continue;
+            }
+            if((r.code==429||r.code==503)&&attempt<3){
+                long wait=Math.min(60,Math.max(retryAfter(r.headers),1L<<attempt));
+                Thread.sleep(wait*1000L); continue;
+            }
+            if(r.code>=400){
+                if(a.provider.equals("Google Drive")&&(r.body.contains("SERVICE_DISABLED")
+                        ||r.body.contains("accessNotConfigured")||r.body.contains("has not been used")))
+                    throw new Exception(GoogleAuth.friendly(new Exception("SERVICE_DISABLED")));
+                if(r.code==404){ idCache.clear(); listCache.clear(); knownDirs.clear(); }
+                throw new HttpError(r.code,a.provider+" API "+r.code+": "+cleanError(r.body),retryAfter(r.headers));
+            }
+            return r.body.isEmpty()?new JSONObject():new JSONObject(r.body);
         }
-        if(r.code>=400){
-            if(a.provider.equals("Google Drive")&&(r.body.contains("SERVICE_DISABLED")
-                    ||r.body.contains("accessNotConfigured")||r.body.contains("has not been used")))
-                throw new Exception(GoogleAuth.friendly(new Exception("SERVICE_DISABLED")));
-            if(r.code==404) idCache.clear();
-            throw new Exception(a.provider+" API "+r.code+": "+cleanError(r.body));
-        }
-        return r.body.isEmpty()?new JSONObject():new JSONObject(r.body);
     }
     private static String trim(String s){ return s.length()>300?s.substring(0,300):s; }
     /** Short human error: extract JSON error message, never dump HTML. */
@@ -69,8 +102,8 @@ public class CloudRemote implements Remote {
         c.setRequestMethod("PUT"); c.setDoOutput(true);
         c.setConnectTimeout(30000); c.setReadTimeout(600000);
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
-        if(size>=0) c.setFixedLengthStreamingMode(size); else c.setChunkedStreamingMode(65536);
-        try(OutputStream o=c.getOutputStream()){ Http.copy(in,o); }
+        if(size>=0) c.setFixedLengthStreamingMode(size); else c.setChunkedStreamingMode(262144);
+        try(OutputStream o=c.getOutputStream()){ Http.copy(in,o,byteProgress); }
         int code=c.getResponseCode();
         if(code>=400){ InputStream e=c.getErrorStream();
             throw new Exception(a.provider+" upload failed: "+code+" "+(e==null?"":cleanError(new String(Http.readAll(e),StandardCharsets.UTF_8)))); }
@@ -99,22 +132,42 @@ public class CloudRemote implements Remote {
         throw new Exception("Unsupported provider "+a.provider);
     }
     public List<Entry> listRecursive(String root) throws Exception {
-        List<Entry> out=new ArrayList<>(), q=new ArrayList<>(list(root));
-        while(!q.isEmpty()){ Entry e=q.remove(0); out.add(e); if(e.dir) q.addAll(list(e.path)); }
+        // Level-by-level parallel listing: many-folder trees scan far faster
+        // than one folder at a time. Caches are concurrent; results deduped.
+        List<Entry> out=Collections.synchronizedList(new ArrayList<>());
+        List<String> level=new ArrayList<>(Collections.singletonList(Remote.norm(root)));
+        java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(4);
+        try{
+            while(!level.isEmpty()){
+                List<java.util.concurrent.Future<List<Entry>>> futs=new ArrayList<>();
+                for(String dir:level){ final String d=dir; futs.add(pool.submit(()->list(d))); }
+                List<String> next=new ArrayList<>();
+                for(java.util.concurrent.Future<List<Entry>> f:futs)
+                    for(Entry e:f.get()){ out.add(e); if(e.dir) next.add(e.path); }
+                level=next;
+            }
+        } catch(java.util.concurrent.ExecutionException ee){
+            Throwable c=ee.getCause(); throw c instanceof Exception?(Exception)c:new Exception(c);
+        } finally { pool.shutdownNow(); }
         return out;
     }
     private String driveId(String path) throws Exception {
         path=Remote.norm(path); if(path.equals("/")) return "root";
         if(idCache.containsKey(path)) return idCache.get(path);
         String parent=Remote.parent(path), pid=driveId(parent);
-        for(Entry e:driveList(parent)) if(e.path.equals(path)) return idCache.get(path);
+        for(Entry e:new ArrayList<>(driveList(parent))) if(e.path.equals(path)) return idCache.get(path);
         throw new Exception("Drive folder not found: "+path);
     }
     private List<Entry> driveList(String folder) throws Exception {
+        // Parent listings cached for the whole sync (populated by the scan);
+        // dedupe checks reuse them instead of one API call per file.
+        // Invalidated only on 404 (stale ids) — see call().
+        List<Entry> cached=listCache.get(folder);
+        if(cached!=null) return cached;
         String pid=folder.equals("/")?"root":driveId(folder);
         List<Entry> out=new ArrayList<>(); String page=null;
         do{
-            String url="https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&q="
+            String url="https://www.googleapis.com/drive/v3/files?pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&q="
                 +Http.enc("'"+pid+"' in parents and trashed=false");
             if(page!=null) url+="&pageToken="+Http.enc(page);
             JSONObject o=call("GET",url,null);
@@ -131,7 +184,9 @@ public class CloudRemote implements Remote {
             }
             page=o.optString("nextPageToken",null);
         }while(page!=null&&!page.isEmpty());
-        return out;
+        List<Entry> syncOut=Collections.synchronizedList(out);
+        listCache.put(folder,syncOut);
+        return syncOut;
     }
     private String oneUrl(String path,String suffix){
         path=Remote.norm(path);
@@ -262,24 +317,41 @@ public class CloudRemote implements Remote {
         mkdirs(Remote.parent(path));
         switch(a.provider){
             case "Google Drive": {
-                // Fresh parent listing (bypass stale cache) to dedupe before creating.
+                // Dedupe from the cached parent listing (filled by the scan):
+                // no extra API call per file. Cache cleared only on 404.
                 String parent=Remote.parent(path);
-                idCache.remove(path);
                 Entry existingEntry=null;
-                for(Entry e:driveList(parent)) if(e.path.equals(path)&&!e.dir) existingEntry=e;
+                for(Entry e:new ArrayList<>(driveList(parent))) if(e.path.equals(path)&&!e.dir) existingEntry=e;
                 if(!force&&existingEntry!=null&&existingEntry.size==size&&size>=0){
                     return false; // identical file already in Drive: skip, no duplicate
                 }
                 String existing=existingEntry==null?null:idCache.get(path);
+                if(existingEntry!=null&&existing==null){
+                    listCache.remove(parent); // id unknown: one fresh listing
+                    for(Entry e:new ArrayList<>(driveList(parent))) if(e.path.equals(path)&&!e.dir) existing=idCache.get(path);
+                }
+                String newId;
                 try{
-                    driveResumable(path,in,size,existing);
+                    // Small files: one multipart request, no resumable handshake.
+                    // Large files: resumable with 20 MiB chunks.
+                    newId=(size>=0&&size<5L*1024*1024)
+                        ?driveMultipart(path,in,size,existing)
+                        :driveResumable(path,in,size,existing);
                 }catch(Exception e){
-                    // Stale folder/file id or expired session: clear cache so the
-                    // engine retry re-resolves the path and starts a fresh session.
-                    idCache.clear();
+                    if(e instanceof HttpError&&((HttpError)e).code==404){
+                        idCache.clear(); listCache.clear(); knownDirs.clear();
+                    }
                     throw e;
                 }
-                idCache.remove(path); return true;
+                if(newId!=null&&!newId.isEmpty()) idCache.put(path,newId);
+                // Keep cached parent listing truthful so a retry never duplicates.
+                List<Entry> pl=listCache.get(parent);
+                if(pl!=null) synchronized(pl){
+                    boolean found=false;
+                    for(Entry e:pl) if(e.path.equals(path)){ e.size=size; found=true; }
+                    if(!found) pl.add(new Entry(path,false,size,System.currentTimeMillis()));
+                }
+                return true;
             }
             case "OneDrive": {
                 JSONObject body=new JSONObject();
@@ -287,7 +359,7 @@ public class CloudRemote implements Remote {
                 JSONObject sess=call("POST",oneUrl(path,"/createUploadSession"),body);
                 String up=sess.getString("uploadUrl");
                 // chunked PUT (5 MiB) so large files work
-                byte[] buf=new byte[5*1024*1024]; long sent=0; int n;
+                byte[] buf=new byte[10*1024*1024]; long sent=0; int n;
                 if(size==0){ streamPut(up,new ByteArrayInputStream(new byte[0]),0,
                     Http.h("Content-Range","bytes 0-0/0")); return true; }
                 while((n=readFully(in,buf))>0){
@@ -306,7 +378,7 @@ public class CloudRemote implements Remote {
                 JSONObject arg=new JSONObject(); arg.put("path",path); arg.put("mode","overwrite"); arg.put("mute",true);
                 c.setRequestProperty("Dropbox-API-Arg",arg.toString());
                 c.setConnectTimeout(30000); c.setReadTimeout(600000);
-                if(size>=0) c.setFixedLengthStreamingMode(size); else c.setChunkedStreamingMode(65536);
+                if(size>=0) c.setFixedLengthStreamingMode(size); else c.setChunkedStreamingMode(262144);
                 try(OutputStream o=c.getOutputStream()){ Http.copy(in,o); }
                 if(c.getResponseCode()>=400) throw new Exception("Dropbox upload failed: "+c.getResponseCode());
                 return true;
@@ -318,7 +390,7 @@ public class CloudRemote implements Remote {
                     ?"https://upload.box.com/api/2.0/files/"+existing+"/content"
                     :"https://upload.box.com/api/2.0/files/content";
                 HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-                c.setRequestMethod("POST"); c.setDoOutput(true); c.setChunkedStreamingMode(65536);
+                c.setRequestMethod("POST"); c.setDoOutput(true); c.setChunkedStreamingMode(262144);
                 c.setRequestProperty("Authorization","Bearer "+tok());
                 c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);
                 c.setConnectTimeout(30000); c.setReadTimeout(600000);
@@ -343,7 +415,7 @@ public class CloudRemote implements Remote {
                 String url="https://api.pcloud.com/uploadfile?path="+Http.enc(Remote.parent(path))
                     +"&filename="+Http.enc(Remote.name(path))+"&nopartial=1";
                 HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-                c.setRequestMethod("POST"); c.setDoOutput(true); c.setChunkedStreamingMode(65536);
+                c.setRequestMethod("POST"); c.setDoOutput(true); c.setChunkedStreamingMode(262144);
                 c.setRequestProperty("Authorization","Bearer "+tok());
                 c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);
                 c.setConnectTimeout(30000); c.setReadTimeout(600000);
@@ -368,15 +440,50 @@ public class CloudRemote implements Remote {
 
     /** Chunked resumable Drive upload; updates existing id when given, else creates.
         Handles 308 resume-incomplete; 404 clears cache and throws for engine retry. */
-    private void driveResumable(String path,InputStream in,long size,String existingId) throws Exception {
+    /** One-request multipart upload for small files (<5 MiB): metadata + media
+        in a single POST/PATCH, skipping the resumable session handshake. */
+    private String driveMultipart(String path,InputStream in,long size,String existingId) throws Exception {
         JSONObject meta=new JSONObject(); meta.put("name",Remote.name(path));
-        String url; String method;
+        String url,method;
         if(existingId!=null){
-            url="https://www.googleapis.com/upload/drive/v3/files/"+existingId+"?uploadType=resumable";
+            url="https://www.googleapis.com/upload/drive/v3/files/"+existingId+"?uploadType=multipart&supportsAllDrives=true&fields=id";
             method="PATCH";
         } else {
             meta.put("parents",new JSONArray().put(driveId(Remote.parent(path))));
-            url="https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable";
+            url="https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id";
+            method="POST";
+        }
+        String boundary="----LightsAutosync"+System.nanoTime();
+        byte[] head=("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            +meta+"\r\n--"+boundary+"\r\nContent-Type: application/octet-stream\r\n\r\n")
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] tail=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+        c.setRequestMethod(method); c.setDoOutput(true);
+        c.setConnectTimeout(30000); c.setReadTimeout(600000);
+        c.setRequestProperty("Authorization","Bearer "+tok());
+        c.setRequestProperty("Content-Type","multipart/related; boundary="+boundary);
+        c.setFixedLengthStreamingMode(head.length+size+tail.length);
+        try(OutputStream o=c.getOutputStream()){ o.write(head); Http.copy(in,o); o.write(tail); }
+        int code=c.getResponseCode();
+        if(code>=400){
+            InputStream e=c.getErrorStream();
+            String detail=e==null?"":cleanError(new String(Http.readAll(e),StandardCharsets.UTF_8));
+            throw new HttpError(code,"Google Drive upload failed: "+code+" "+detail,
+                retryAfter(c.getHeaderFields()));
+        }
+        try{ return new JSONObject(new String(Http.readAll(c.getInputStream()),
+            StandardCharsets.UTF_8)).optString("id",""); }catch(Exception e){ return ""; }
+    }
+    private String driveResumable(String path,InputStream in,long size,String existingId) throws Exception {
+        JSONObject meta=new JSONObject(); meta.put("name",Remote.name(path));
+        String url; String method;
+        if(existingId!=null){
+            url="https://www.googleapis.com/upload/drive/v3/files/"+existingId+"?uploadType=resumable&supportsAllDrives=true&fields=id";
+            method="PATCH";
+        } else {
+            meta.put("parents",new JSONArray().put(driveId(Remote.parent(path))));
+            url="https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id";
             method="POST";
         }
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
@@ -392,15 +499,16 @@ public class CloudRemote implements Remote {
         if(loc==null){
             InputStream e=c.getErrorStream();
             String detail=e==null?"":cleanError(new String(Http.readAll(e),StandardCharsets.UTF_8));
-            if(initCode==404) idCache.clear();
-            throw new Exception("Google Drive upload failed: "+initCode+" "+detail);
+            throw new HttpError(initCode,"Google Drive upload failed: "+initCode+" "+detail,
+                retryAfter(c.getHeaderFields()));
         }
         if(size==0){
             streamPut(loc,new ByteArrayInputStream(new byte[0]),0,
                 Http.h("Content-Range","bytes 0-0/0"));
-            return;
+            return existingId==null?"":existingId;
         }
-        byte[] buf=new byte[8*1024*1024]; long sent=0; int n;
+        byte[] buf=new byte[20*1024*1024]; // 20 MiB resumable chunks
+        long sent=0; int n; String resultId="";
         while((n=readFully(in,buf))>0){
             boolean last=size>=0&&sent+n>=size;
             HttpURLConnection u=(HttpURLConnection)new URL(loc).openConnection();
@@ -414,12 +522,17 @@ public class CloudRemote implements Remote {
             if(code>=400){
                 InputStream e=u.getErrorStream();
                 String detail=e==null?"":cleanError(new String(Http.readAll(e),StandardCharsets.UTF_8));
-                if(code==404) idCache.clear();
-                throw new Exception("Google Drive upload failed: "+code+" "+detail);
+                throw new HttpError(code,"Google Drive upload failed: "+code+" "+detail,
+                    retryAfter(u.getHeaderFields()));
             }
             sent+=n;
-            if(last) break;
+            if(last){
+                try{ resultId=new JSONObject(new String(Http.readAll(u.getInputStream()),
+                    StandardCharsets.UTF_8)).optString("id",""); }catch(Exception ignored){}
+                break;
+            }
         }
+        return resultId;
     }
     private static int readFully(InputStream in,byte[] buf) throws Exception {
         int total=0,n;
@@ -427,7 +540,11 @@ public class CloudRemote implements Remote {
         return total;
     }
     public void mkdirs(String path) throws Exception {
-        path=Remote.norm(path); if(path.equals("/")) return;
+        path=Remote.norm(path); if(path.equals("/")||knownDirs.contains(path)) return;
+        synchronized(mkdirLock){ mkdirsLocked(path); }
+        knownDirs.add(path);
+    }
+    private void mkdirsLocked(String path) throws Exception {
         String cur="";
         for(String seg:path.split("/")){
             if(seg.isEmpty()) continue;
@@ -480,7 +597,9 @@ public class CloudRemote implements Remote {
             case "Yandex.Disk": call("DELETE","https://cloud-api.yandex.net/v1/disk/resources?path="
                 +Http.enc("disk:"+path),null); break;
         }
-        idCache.remove(path);
+        idCache.remove(path); knownDirs.remove(path);
+        List<Entry> pl=listCache.get(Remote.parent(path));
+        if(pl!=null) pl.removeIf(e->e.path.equals(path));
     }
     public long[] quota() throws Exception {
         switch(a.provider){

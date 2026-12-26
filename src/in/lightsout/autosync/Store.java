@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class Store {
+    private static final Object LOG_LOCK=new Object();
     private final SharedPreferences sp;
     public final Context ctx;
     public Store(Context c){ ctx=c.getApplicationContext(); sp=c.getSharedPreferences("autosync",Context.MODE_PRIVATE); }
@@ -61,11 +62,12 @@ public class Store {
         try{ return new JSONObject(sp.getString("status","{}")); }catch(Exception e){ return new JSONObject(); }
     }
     public void saveStatus(JSONObject o){ sp.edit().putString("status",o.toString()).apply(); }
-    public synchronized void log(String line){
-        String h=sp.getString("history","");
-        h=line+"\n"+h;
-        if(h.length()>60000) h=h.substring(0,60000);
-        sp.edit().putString("history",h).apply();
+    public void log(String line){
+        synchronized(LOG_LOCK){
+            String h=line+"\n"+sp.getString("history","");
+            if(h.length()>60000) h=h.substring(0,60000);
+            sp.edit().putString("history",h).apply();
+        }
     }
     public String history(){ return sp.getString("history",""); }
     public void clearHistory(){ sp.edit().remove("history").apply(); }

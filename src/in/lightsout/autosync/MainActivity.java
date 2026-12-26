@@ -238,6 +238,10 @@ public class MainActivity extends Activity {
             addRow(pc,"Data",fmtBytes(db)+" / "+fmtBytes(tb));
             addRow(pc,"Remaining",fmtBytes(Math.max(0,tb-db))+" left");
             addRow(pc,"Already synced (skip)",st.optInt("progSkipped")+" files");
+            long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
+            if(spd>1024) addRow(pc,"Speed",fmtBytes(spd)+"/s"
+                +(eta>0?" • ETA "+eta+"s":"")
+                +(st.optInt("progActive")>1?" • "+st.optInt("progActive")+" files at once":""));
             String cur=st.optString("progCurrent","");
             if(!cur.isEmpty()) addRow(pc,"Current file",cur);
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
@@ -815,12 +819,19 @@ public class MainActivity extends Activity {
         EditText maxFile=input("0",String.valueOf(set.maxFileMB),false);
         maxFile.setInputType(InputType.TYPE_CLASS_NUMBER); s.addView(maxFile);
         CheckBox notify=check("Notify when sync finishes",set.notify); s.addView(notify);
+        s.addView(text("Parallel transfers (cloud) — files uploaded/downloaded at once. "
+            +"4 is a good default; 6–8 can be faster on fast Wi-Fi, 1–2 gentler on slow networks",
+            13,MUTED,false));
+        Spinner parallel=spinner(new String[]{"1","2","4","6","8"},
+            String.valueOf(set.parallelTransfers)); s.addView(parallel);
         Button save=button("Save settings",true);
         save.setOnClickListener(v->{
             Models.Settings ns=new Models.Settings();
             ns.autosync=autosync.isChecked(); ns.wifiOnly=wifi.isChecked();
             ns.chargingOnly=charging.isChecked(); ns.notify=notify.isChecked();
             ns.hideExclusions=store.settings().hideExclusions;
+            try{ ns.parallelTransfers=Integer.parseInt(
+                parallel.getSelectedItem().toString()); }catch(Exception ignored){}
             try{ ns.intervalMinutes=Math.max(15,Integer.parseInt(interval.getText().toString())); }catch(Exception ignored){}
             try{ ns.minBattery=Integer.parseInt(battery.getText().toString()); }catch(Exception ignored){}
             try{ ns.maxFileMB=Long.parseLong(maxFile.getText().toString()); }catch(Exception ignored){}
@@ -831,7 +842,7 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.0.5 — original lightweight clone of the Autosync concept.\n"
+        about.addView(text("Lights Autosync 1.0.6 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
             +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"

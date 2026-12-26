@@ -13,7 +13,7 @@ public class LocalTree {
         public String rel, docId, name, mime; public boolean dir; public long size, mtime;
     }
     private final Context ctx; private final Uri treeUri; private final String rootId;
-    private final Map<String,Node> byRel=new HashMap<>();
+    private final Map<String,Node> byRel=new java.util.concurrent.ConcurrentHashMap<>();
     public LocalTree(Context ctx,String uri){
         this.ctx=ctx; treeUri=Uri.parse(uri);
         rootId=DocumentsContract.getTreeDocumentId(treeUri);
@@ -52,7 +52,7 @@ public class LocalTree {
         if(in==null) throw new Exception("Cannot open "+n.rel);
         return in;
     }
-    public Node ensureDir(String rel) throws Exception {
+    public synchronized Node ensureDir(String rel) throws Exception {
         rel=Remote.norm(rel);
         if(byRel.containsKey(rel)&&byRel.get(rel).dir) return byRel.get(rel);
         Node parent=ensureDir(Remote.parent(rel));
@@ -64,6 +64,7 @@ public class LocalTree {
         byRel.put(rel,n); return n;
     }
     public void write(String rel,InputStream in) throws Exception {
+        // ensureDir/create are synchronized; the byte copy itself runs parallel
         Node parent=ensureDir(Remote.parent(rel));
         Node existing=byRel.get(rel);
         Uri target;
@@ -83,12 +84,12 @@ public class LocalTree {
             Http.copy(in,o);
         }
     }
-    public void delete(Node n){
+    public synchronized void delete(Node n){
         try{ DocumentsContract.deleteDocument(ctx.getContentResolver(),docUri(n.docId)); }
         catch(Exception ignored){}
         byRel.remove(n.rel);
     }
-    public void deleteEmptyDirs(){
+    public synchronized void deleteEmptyDirs(){
         List<Node> dirs=new ArrayList<>();
         for(Node n:byRel.values()) if(n.dir&&!n.rel.equals("/")) dirs.add(n);
         dirs.sort((x,y)->y.rel.length()-x.rel.length());

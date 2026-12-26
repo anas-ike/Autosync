@@ -27,16 +27,25 @@ public class SyncService extends Service {
         new Thread(()->{
             String result;
             try{
+                final long[] lastNotify={0};
+                final long[] speedEta={0,-1,0};
                 SyncEngine engine=new SyncEngine(this,new SyncEngine.Progress(){
-                    public void onProgress(String msg){
-                        try{ nm.notify(1,builder("sync","Lights Autosync",msg,true).build()); }
-                        catch(Exception ignored){}
+                    public void onProgress(String msg){ /* detail below carries it, throttled */ }
+                    public void onSpeed(long bps,long eta,int active){
+                        speedEta[0]=bps; speedEta[1]=eta; speedEta[2]=active;
                     }
                     public void onDetail(int done,int total,long doneB,long totalB,String current){
+                        long now=System.currentTimeMillis();
+                        if(now-lastNotify[0]<700&&done<total) return; // throttle UI churn
+                        lastNotify[0]=now;
                         try{
+                            String extra=(speedEta[0]>1024
+                                ?" • "+MainActivity.fmtBytes(speedEta[0])+"/s":"")
+                                +(speedEta[1]>0?" • ETA "+speedEta[1]+"s":"")
+                                +(speedEta[2]>1?" • "+speedEta[2]+" files at once":"");
                             Notification.Builder nb=builder("sync","Lights Autosync",
                                 done+"/"+total+" files • "+MainActivity.fmtBytes(Math.max(0,totalB-doneB))
-                                +" left"+(current.isEmpty()?"":" • "+current),true);
+                                +" left"+extra+(current.isEmpty()?"":" • "+current),true);
                             nb.setProgress(Math.max(1,total),done,false);
                             nm.notify(1,nb.build());
                         }catch(Exception ignored){}

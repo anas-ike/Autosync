@@ -27,12 +27,16 @@ public class Http {
         return req(method,url,h,body==null?null:body.toString().getBytes(StandardCharsets.UTF_8),"application/json");
     }
     public static byte[] readAll(InputStream in) throws Exception {
-        ByteArrayOutputStream b=new ByteArrayOutputStream(); byte[] buf=new byte[65536]; int n;
+        ByteArrayOutputStream b=new ByteArrayOutputStream(); byte[] buf=new byte[262144]; int n;
         while((n=in.read(buf))>0) b.write(buf,0,n); in.close(); return b.toByteArray();
     }
     public static long copy(InputStream in,OutputStream out) throws Exception {
-        byte[] buf=new byte[65536]; int n; long total=0;
-        while((n=in.read(buf))>0){ out.write(buf,0,n); total+=n; }
+        return copy(in,out,null);
+    }
+    public static long copy(InputStream in,OutputStream out,Remote.ByteProgress bp) throws Exception {
+        byte[] buf=new byte[1048576]; int n; long total=0;
+        while((n=in.read(buf))>0){ out.write(buf,0,n); total+=n;
+            if(bp!=null&&!bp.onBytes(n)) throw new Exception("Transfer stopped"); }
         out.flush(); return total;
     }
     public static String enc(String s){ try{ return URLEncoder.encode(s,"UTF-8").replace("+","%20"); }catch(Exception e){ return s; } }

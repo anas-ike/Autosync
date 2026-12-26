@@ -25,6 +25,9 @@ public interface Remote {
     }
     static String name(String p){ p=norm(p); return p.substring(p.lastIndexOf('/')+1); }
 
+    /** Byte-level progress during transfers; return false to abort (pair turned OFF). */
+    interface ByteProgress { boolean onBytes(long delta); }
+    default void setByteProgress(ByteProgress bp){}
     void connect() throws Exception;
     /** Recursive listing under root (root itself excluded). */
     List<Entry> listRecursive(String root) throws Exception;

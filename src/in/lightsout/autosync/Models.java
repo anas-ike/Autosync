@@ -85,12 +85,14 @@ public class Models {
     public static class Settings {
         public boolean autosync=false, wifiOnly=false, chargingOnly=false, notify=true, hideExclusions=false;
         public int intervalMinutes=60, minBattery=15;
+        public int parallelTransfers=4; // concurrent cloud transfers: 1/2/4/6/8
         public long maxFileMB=0; // 0 = unlimited
         public JSONObject toJson() throws Exception {
             JSONObject o=new JSONObject();
             o.put("autosync",autosync);o.put("wifiOnly",wifiOnly);o.put("chargingOnly",chargingOnly);
             o.put("notify",notify);o.put("hideExclusions",hideExclusions);
             o.put("intervalMinutes",intervalMinutes);o.put("minBattery",minBattery);o.put("maxFileMB",maxFileMB);
+            o.put("parallelTransfers",parallelTransfers);
             return o;
         }
         public static Settings fromJson(JSONObject o){
@@ -100,6 +102,8 @@ public class Models {
             s.hideExclusions=o.optBoolean("hideExclusions");
             s.intervalMinutes=Math.max(15,o.optInt("intervalMinutes",60));
             s.minBattery=o.optInt("minBattery",15);s.maxFileMB=o.optLong("maxFileMB");
+            int pt=o.optInt("parallelTransfers",4);
+            s.parallelTransfers=(pt==1||pt==2||pt==4||pt==6||pt==8)?pt:4;
             return s;
         }
     }
