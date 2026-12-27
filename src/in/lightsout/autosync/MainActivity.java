@@ -272,6 +272,7 @@ public class MainActivity extends Activity {
         navPill=new FrameLayout(this);
         navPill.setBackground(Ui.glass(this,28));
         navPill.setElevation(dp(Ui.S3));
+        navPill.setContentDescription("Bottom navigation");
         int pad=dp(6);
         navPill.setPadding(pad,pad,pad,pad);
         navIndicator=new View(this);
