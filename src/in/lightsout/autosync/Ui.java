@@ -20,7 +20,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Design system (v1.1.1) — React Bits-style effects recreated natively in Java.
+ * Design system (v1.1.2) — React Bits-style effects recreated natively in Java.
  * v1.1.1 added manual swipe paging, custom-drawn icons and the storage ring.
  * Tokens: 8-point spacing grid, 4-step type scale, layered glass, ambient light.
  * No React/WebView, no blur: translucent gradients + highlight strokes keep 60fps
@@ -338,14 +338,15 @@ final class Ui {
             float d=getResources().getDisplayMetrics().density;
             float strokeW=12*d, pad=strokeW/2f+2*d;
             RectF rect=new RectF(pad,pad,w-pad,h-pad);
+            // Calm ring (v1.1.2, user-approved preview): filled arc solid
+            // #0e9f7a, slightly darker/richer than pale unfilled #33544c.
+            // No gradient, glow or shimmer.
             paint.setStrokeWidth(strokeW); paint.setShader(null);
-            paint.setColor(0x17FFFFFF);
+            paint.setColor(0xFF33544C);
             cv.drawArc(rect,0,360,false,paint);
             if(shown>0f){
-                paint.setShader(new LinearGradient(0,0,w,h,
-                    new int[]{0xFF2EE6B8,0xFF7DFFD4},null,Shader.TileMode.CLAMP));
+                paint.setColor(0xFF0E9F7A);
                 cv.drawArc(rect,-90,Math.max(10f,360f*shown),false,paint);
-                paint.setShader(null);
             }
         }
     }

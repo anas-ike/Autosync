@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User guide — Lights Autosync</title>
+<meta name="description" content="How to use Lights Autosync: connect Google Drive, create folder pairs, scan before syncing, sync methods, settings and troubleshooting.">
+<link rel="stylesheet" href="/style.css"></head><body>
+<header><nav><a class="logo" href="/">Lights Autosync</a>
+<a href="/">Home</a><a href="/guide">Guide</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="/data-deletion">Data deletion</a>
+</nav></header><main>
+<h1>User <span class="accent">guide</span></h1>
+<p class="lead">Lights Autosync keeps folders on your Android phone and in your cloud storage in sync — manually, on a schedule, or instantly when files change. Everything runs on your device; there is no developer server.</p>
+
+<h2>1. Connect an account</h2>
+<h3>Google Drive</h3>
+<ol>
+<li>Open <strong>More → Add account → Google Drive</strong>.</li>
+<li>Tap <strong>Connect Google Drive</strong> and choose your Google account.</li>
+<li>Allow access. That's it — no Client ID, no password typing. You get full My Drive browsing and a storage quota display on the Overview tab.</li>
+</ol>
+<p>While Google's verification of the app is in progress, Google may show an "unverified app" warning. Tap "Advanced" / "Go to Lights Autosync" to continue. You can revoke access any time in your Google Account permissions.</p>
+<h3>Other providers</h3>
+<p>OneDrive, Dropbox, Box, pCloud and Yandex.Disk connect with your own OAuth Client ID (register the redirect URI <code>lightsautosync://oauth</code>) or a pasted token. Nextcloud, ownCloud and WebDAV need a server URL, username and password. SFTP supports password or private key, FTP/FTPS and LAN/SMB are built in. Credentials and tokens are encrypted on-device with Android Keystore.</p>
+
+<h2>2. Create a folder pair</h2>
+<ol>
+<li>Open <strong>Folders → + Add folder pair</strong> and give it a name.</li>
+<li>Choose the account and browse to the cloud folder (or create a new one there).</li>
+<li>Choose the local folder on your phone with Android's folder picker. The app only gets access to the folder you pick — no broad storage permission.</li>
+<li>Pick a sync method (below) and options: exclude hidden files, exclude subfolders, delete empty subfolders, instant upload, include/exclude name patterns.</li>
+<li>Tap <strong>Scan / preview</strong> before saving to see what will happen, then <strong>Save</strong>.</li>
+</ol>
+<p>The toggle on each pair turns it on or off. An OFF pair never uploads — manual sync, autosync and instant upload all skip it, and turning a pair off mid-sync stops it before the next file.</p>
+
+<h2>3. Scan before you sync</h2>
+<p>Scan compares your local folder with the cloud folder and shows, before anything moves:</p>
+<ul>
+<li>Folders and files <strong>already in the cloud</strong>;</li>
+<li><strong>Already synced — will skip:</strong> same path and size, never re-uploaded;</li>
+<li><strong>To upload / download / delete</strong> counts and sizes, with sample file lists.</li>
+</ul>
+<p>From the scan result you can <strong>Sync now (skip existing)</strong> — the normal, fast choice — or <strong>Re-upload all files</strong>, which uploads every local file again, updating the existing cloud copies in place (no duplicates). Re-upload asks for confirmation with the total size first.</p>
+
+<h2>4. Sync methods</h2>
+<ul>
+<li><strong>Two-way</strong> — changes on either side sync to the other; if both changed, the newer file wins and the conflict is logged.</li>
+<li><strong>Upload only</strong> — new/changed local files upload; cloud-only files are left alone. Best for photo backup.</li>
+<li><strong>Upload then delete</strong> — upload, then remove the local copy.</li>
+<li><strong>Upload mirror</strong> — make the cloud folder exactly match the local folder, including deletions.</li>
+<li><strong>Download only</strong> — new/changed cloud files download; local-only files are left alone.</li>
+<li><strong>Download then delete</strong> — download, then remove the cloud copy.</li>
+<li><strong>Download mirror</strong> — make the local folder exactly match the cloud folder, including deletions.</li>
+</ul>
+<p>Mirror methods delete files — run Scan first so you can see the delete count before it happens.</p>
+
+<h2>5. Syncing</h2>
+<p>Tap <strong>Sync now</strong> on Overview, or let autosync run on its schedule. Progress shows files and data done/total, how much is left, current file, live speed and ETA — in the app and in the notification. Cloud transfers run in parallel (default 4 files at once); small files upload in a single request and large files use resumable chunks, so an interrupted sync resumes without re-uploading finished files. A file that fails is retried automatically and stays queued for the next sync without duplicating successes.</p>
+<p>The <strong>Activity</strong> tab is your sync history: summary chips, a filter (type and date), and entries grouped by date — the latest date is open, older dates expand on tap. Clear history and Show/Hide exclusions stay pinned at the top.</p>
+
+<h2>6. Settings</h2>
+<ul>
+<li><strong>Parallel transfers</strong> (1/2/4/6/8) — files at once for cloud providers. 4 is a good default; 6–8 can be faster on fast Wi-Fi, 1–2 gentler on slow networks.</li>
+<li><strong>Autosync interval</strong> — background sync every N minutes (minimum 15), or Off.</li>
+<li><strong>Wi-Fi only</strong> — autosync pauses on mobile data.</li>
+<li><strong>Charging only</strong> and <strong>minimum battery</strong> — autosync waits for power.</li>
+<li><strong>Max file size</strong> — skip files larger than a limit (0 = unlimited).</li>
+<li><strong>Notifications</strong> — sync progress and result notifications.</li>
+</ul>
+<p>Manual sync ignores Wi-Fi/battery limits; autosync respects them.</p>
+
+<h2>7. Troubleshooting</h2>
+<h3>Files upload again every sync</h3>
+<p>Run Scan: identical path+size files should show as "already synced — will skip". If they show as "to upload", check the pair points at the same cloud folder your files are actually in, and that the pair toggle is ON.</p>
+<h3>Duplicate copies in Drive</h3>
+<p>Duplicates can only come from older interrupted runs. The app now checks before uploading and updates existing files instead of creating copies; extra copies already in Drive can be deleted manually — the app ignores them.</p>
+<h3>Sync is slow</h3>
+<p>Raise Parallel transfers to 6–8 on fast Wi-Fi. Many small files benefit most. One huge file is limited by your connection speed.</p>
+<h3>Google sign-in errors</h3>
+<p>Make sure the Google account is added on the device and Drive is enabled for it. Disconnect and reconnect the account in <strong>More</strong> if consent was cancelled. The app shows a plain-language reason when sign-in fails.</p>
+<h3>Nothing syncs</h3>
+<p>Check the pair toggle is ON, autosync interval is not Off, and Wi-Fi/charging/battery conditions are met. The Activity tab logs why a pair was skipped.</p>
+
+<h2>Privacy</h2>
+<p>Your files transfer directly between your phone and your storage provider. No developer servers, no analytics, no ads. See the <a href="/privacy" style="color:var(--teal)">Privacy Policy</a>, <a href="/data-deletion" style="color:var(--teal)">Data deletion</a> and <a href="/support" style="color:var(--teal)">Support</a> pages.</p>
+</main>
+<footer>Lights Autosync by LightsOut · <a href="/guide">User guide</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="/support">Support</a><br>
+</footer>
+</body></html>

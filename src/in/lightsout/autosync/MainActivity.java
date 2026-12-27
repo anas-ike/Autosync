@@ -36,7 +36,10 @@ public class MainActivity extends Activity {
     private final Ui.IconView[] navIcons=new Ui.IconView[4];
     private final TextView[] navLabels=new TextView[4];
     private int activityFilter=0;
-    static final String[] FILTERS={"All","Uploads","Downloads","Errors","Skipped"};
+    static final String[] FILTERS={"All","Uploaded","Downloaded","Skipped","Errors"};
+    private String activityDate=null; // null=all, TODAY/YESTERDAY/LAST7 or "dd MMM"
+    private final java.util.Set<String> expandedDays=new java.util.HashSet<>();
+    private final java.util.Set<String> collapsedDays=new java.util.HashSet<>();
     private String tab="Overview";
     private Models.Pair draftPair; private Models.Account draftAccount;
     private EditText remotePathField; private TextView localFolderView, driveStatusView;
@@ -585,8 +588,9 @@ public class MainActivity extends Activity {
     }
 
     void activityScreen(){
-        header("Activity",activityFilter==0?"Sync history"
-            :"Sync history · "+FILTERS[activityFilter]);
+        header("Activity",activityFilter==0&&activityDate==null?"Sync history"
+            :"Sync history · "+FILTERS[activityFilter]
+                +(activityDate==null?"":" · "+dateFilterLabel(activityDate)));
         String h=store.history();
         String[] lines=h.isEmpty()?new String[0]:h.split("\n");
         int up=0,down=0,err=0,skip=0;
@@ -614,7 +618,7 @@ public class MainActivity extends Activity {
         Button clear=button("Clear history",false);
         clear.setSingleLine(true); clear.setPadding(dp(Ui.S2),0,dp(Ui.S2),0);
         clear.setOnClickListener(v->confirmDialog("Clear history?","All sync history entries will be removed.","Clear",
-            ()->{ store.clearHistory(); show("Activity"); }));
+            ()->{ store.clearHistory(); expandedDays.clear(); show("Activity"); }));
         Models.Settings st=store.settings();
         Button hide=button(st.hideExclusions?"Show exclusions":"Hide exclusions",false);
         hide.setSingleLine(true); hide.setPadding(dp(Ui.S2),0,dp(Ui.S2),0);
@@ -627,44 +631,46 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams alp2=new LinearLayout.LayoutParams(0,-2,1f);
         alp2.rightMargin=dp(Ui.S2); hide.setLayoutParams(alp2);
         actions.addView(clear); actions.addView(hide);
+        // Filter button with active dot; opens the filter sheet (v1.1.2).
+        FrameLayout filterWrap=new FrameLayout(this);
         LinearLayout filterBtn=new LinearLayout(this);
         filterBtn.setOrientation(LinearLayout.HORIZONTAL);
         filterBtn.setGravity(Gravity.CENTER);
         filterBtn.setBackground(Ui.glass(this,32));
         filterBtn.setPadding(dp(12),0,dp(12),0);
-        filterBtn.setContentDescription("Filter activity, currently "+FILTERS[activityFilter]);
+        filterBtn.setContentDescription("Filter activity, currently "+FILTERS[activityFilter]
+            +(activityDate==null?"":", "+dateFilterLabel(activityDate)));
         Ui.IconView filterIcon=new Ui.IconView(this,Ui.IconView.FILTER,
-            activityFilter==0?MUTED:TEAL);
+            activityFilter==0&&activityDate==null?MUTED:TEAL);
         filterBtn.addView(filterIcon,new LinearLayout.LayoutParams(dp(20),dp(20)));
         Ui.pressable(filterBtn);
-        filterBtn.setOnClickListener(v->{
-            activityFilter=(activityFilter+1)%FILTERS.length;
-            toast("Showing: "+FILTERS[activityFilter]);
-            buildPage(1);
-        });
-        actions.addView(filterBtn,new LinearLayout.LayoutParams(dp(Ui.S7),dp(Ui.S7)));
+        filterBtn.setOnClickListener(v->filterSheet(lines));
+        filterWrap.addView(filterBtn,new FrameLayout.LayoutParams(-1,-1));
+        if(activityFilter!=0||activityDate!=null){
+            View dot=new View(this);
+            GradientDrawable dg=new GradientDrawable(); dg.setShape(GradientDrawable.OVAL);
+            dg.setColor(TEAL); dot.setBackground(dg);
+            FrameLayout.LayoutParams dlp=new FrameLayout.LayoutParams(dp(8),dp(8));
+            dlp.gravity=Gravity.TOP|Gravity.END; dlp.topMargin=dp(4); dlp.rightMargin=dp(4);
+            filterWrap.addView(dot,dlp);
+        }
+        actions.addView(filterWrap,new LinearLayout.LayoutParams(dp(Ui.S7),dp(Ui.S7)));
         content.addView(actions);
         View actionsDiv=new View(this); actionsDiv.setBackgroundColor(0x1F5EEAD4);
         content.addView(actionsDiv,new LinearLayout.LayoutParams(-1,1));
 
-        // Scrolling list with sticky (pinned) day header overlay.
-        FrameLayout listWrap=new FrameLayout(this);
+        // Scrolling list: date-wise accordion groups (v1.1.2). Latest date
+        // expanded, older dates collapsed until tapped.
         ScrollView listScroll=new ScrollView(this);
         listScroll.setFillViewport(true);
         LinearLayout rows=new LinearLayout(this); rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(0,dp(Ui.S2),0,dp(Ui.S4));
         listScroll.addView(rows,new ViewGroup.LayoutParams(-1,-2));
-        listWrap.addView(listScroll,new FrameLayout.LayoutParams(-1,-1));
-        TextView pinned=dayHeader("");
-        pinned.setBackgroundColor(0xF2061A16);
-        pinned.setVisibility(View.GONE);
-        listWrap.addView(pinned,new FrameLayout.LayoutParams(-1,-2));
-        content.addView(listWrap,new LinearLayout.LayoutParams(-1,0,1f));
+        content.addView(listScroll,new LinearLayout.LayoutParams(-1,0,1f));
 
-        List<View> dayHeaders=new ArrayList<>();
-        List<String> dayNames=new ArrayList<>();
-        String day="";
-        int shown=0, matched=0;
+        // Group matching entries by day, preserving newest-first order.
+        LinkedHashMap<String,List<String[]>> groups=new LinkedHashMap<>();
+        int matched=0;
         for(String line:lines){
             if(line.trim().isEmpty()) continue;
             String time="",msg=line;
@@ -672,54 +678,167 @@ public class MainActivity extends Activity {
                 time=line.substring(0,15).trim(); msg=line.substring(15).trim();
             }
             if(!matchesFilter(msg)) continue;
+            String d=time.length()>=6?time.substring(0,6):"Earlier";
+            if(!matchesDate(d)) continue;
             matched++;
-            if(++shown>200) break;
-            String d=time.length()>=6?time.substring(0,6):"";
-            if(!d.equals(day)){
-                day=d;
-                TextView dh=dayHeader(day);
-                rows.addView(dh);
-                dayHeaders.add(dh); dayNames.add(day);
-            }
-            rows.addView(historyRow(time,msg));
+            if(matched>1000) break;
+            List<String[]> g=groups.get(d);
+            if(g==null){ g=new ArrayList<>(); groups.put(d,g); }
+            g.add(new String[]{time,msg});
         }
-        if(matched==0){
+        if(groups.isEmpty()){
             LinearLayout c=card();
             c.addView(text(lines.length==0?"No sync activity yet."
-                :"No "+FILTERS[activityFilter].toLowerCase(Locale.US)+" in history.",
-                15,MUTED,false));
+                :"No entries match this filter.",15,MUTED,false));
             rows.addView(c);
         }
-        if(matched>200){
-            TextView more=text("Showing latest 200 entries",12,MUTED,false);
+        boolean first=true;
+        for(Map.Entry<String,List<String[]>> e:groups.entrySet()){
+            final String day=e.getKey();
+            final List<String[]> entries=e.getValue();
+            // Latest date open by default; a date filter auto-expands matches.
+            final boolean open=expandedDays.contains(day)
+                ||(first&&!collapsedDays.contains(day))
+                ||(activityDate!=null&&!collapsedDays.contains(day));
+            LinearLayout head=new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setPadding(dp(Ui.S3),dp(12),dp(Ui.S3),dp(12));
+            head.setContentDescription(day+", "+entries.size()+" entries, "
+                +(open?"expanded":"collapsed"));
+            TextView dh=text(day.toUpperCase(Locale.US),12,TEAL,true);
+            dh.setLetterSpacing(0.12f);
+            head.addView(dh,new LinearLayout.LayoutParams(0,-2,1f));
+            TextView cnt=text(entries.size()+"",12,MUTED,false);
+            head.addView(cnt);
+            TextView chev=text(open?"▾":"▸",15,TEAL,true);
+            chev.setPadding(dp(Ui.S2),0,0,0);
+            head.addView(chev);
+            Ui.pressable(head);
+            final LinearLayout body=new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setVisibility(open?View.VISIBLE:View.GONE);
+            for(String[] en:entries) body.addView(historyRow(en[0],en[1]));
+            head.setOnClickListener(v->{
+                boolean nowOpen=body.getVisibility()!=View.VISIBLE;
+                body.setVisibility(nowOpen?View.VISIBLE:View.GONE);
+                chev.setText(nowOpen?"▾":"▸");
+                if(nowOpen){ expandedDays.add(day); collapsedDays.remove(day); }
+                else { collapsedDays.add(day); expandedDays.remove(day); }
+                head.setContentDescription(day+", "+entries.size()+" entries, "
+                    +(nowOpen?"expanded":"collapsed"));
+            });
+            rows.addView(head);
+            rows.addView(body);
+            first=false;
+        }
+        if(matched>1000){
+            TextView more=text("Showing latest 1000 entries",12,MUTED,false);
             more.setGravity(Gravity.CENTER); more.setPadding(0,dp(Ui.S2),0,0);
             rows.addView(more);
         }
-        listScroll.setOnScrollChangeListener((v,x,y,ox,oy)->{
-            View current=null,next=null; String currentDay="";
-            for(int i=0;i<dayHeaders.size();i++){
-                View hd=dayHeaders.get(i);
-                if(hd.getTop()<=y){ current=hd; currentDay=dayNames.get(i); }
-                else { next=hd; break; }
-            }
-            if(current==null){ pinned.setVisibility(View.GONE); return; }
-            pinned.setVisibility(View.VISIBLE);
-            if(!currentDay.equals(pinned.getTag())){
-                pinned.setTag(currentDay);
-                pinned.setText(currentDay.toUpperCase(Locale.US));
-            }
-            float push=next==null?0f:Math.min(0f,next.getTop()-y-pinned.getHeight());
-            pinned.setTranslationY(push);
-        });
     }
     boolean matchesFilter(String msg){
         switch(activityFilter){
             case 1: return msg.startsWith("Uploaded ");
             case 2: return msg.startsWith("Downloaded ");
-            case 3: return msg.startsWith("ERROR ");
-            case 4: return msg.startsWith("Skipped")||msg.startsWith("Excluded");
+            case 3: return msg.startsWith("Skipped")||msg.startsWith("Excluded");
+            case 4: return msg.startsWith("ERROR ");
             default: return true;
         }
+    }
+    static String dayString(int daysAgo){
+        Calendar cal=Calendar.getInstance();
+        cal.add(Calendar.DAY_OF_YEAR,-daysAgo);
+        return new SimpleDateFormat("dd MMM",Locale.US).format(cal.getTime());
+    }
+    boolean matchesDate(String day){
+        if(activityDate==null) return true;
+        if(activityDate.equals("TODAY")) return day.equals(dayString(0));
+        if(activityDate.equals("YESTERDAY")) return day.equals(dayString(1));
+        if(activityDate.equals("LAST7")){
+            for(int i=0;i<7;i++) if(day.equals(dayString(i))) return true;
+            return false;
+        }
+        return day.equals(activityDate);
+    }
+    String dateFilterLabel(String sel){
+        if(sel==null) return "All dates";
+        if(sel.equals("TODAY")) return "Today";
+        if(sel.equals("YESTERDAY")) return "Yesterday";
+        if(sel.equals("LAST7")) return "Last 7 days";
+        return sel;
+    }
+    /** Filter sheet: type + date options, Reset / Show results (v1.1.2). */
+    void filterSheet(String[] lines){
+        final int[] selType={activityFilter};
+        final String[] selDate={activityDate};
+        // Specific dates present in history, newest first.
+        List<String> dates=new ArrayList<>();
+        for(String line:lines){
+            if(line.length()>15&&line.charAt(2)==' '){
+                String d=line.substring(0,6);
+                if(!dates.contains(d)) dates.add(d);
+            }
+        }
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv=new ScrollView(this);
+        sv.addView(body,new ViewGroup.LayoutParams(-1,-2));
+        sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
+            (int)(getResources().getDisplayMetrics().heightPixels*0.55)));
+        final List<Runnable> refreshers=new ArrayList<>();
+        body.addView(text("TYPE",12,TEAL,true));
+        String[] typeLabels={"All","↑ Uploaded","↓ Downloaded","✓ Skipped","⚠ Errors"};
+        for(int i=0;i<typeLabels.length;i++){
+            final int idx=i;
+            TextView opt=filterOption(typeLabels[i],selType[0]==idx);
+            opt.setOnClickListener(v->{ selType[0]=idx;
+                for(Runnable r:refreshers) r.run(); });
+            refreshers.add(()->styleFilterOption(opt,selType[0]==idx));
+            body.addView(opt);
+        }
+        TextView dateHead=text("DATE",12,TEAL,true);
+        dateHead.setPadding(0,dp(Ui.S3),0,0); body.addView(dateHead);
+        List<String[]> dateOpts=new ArrayList<>();
+        dateOpts.add(new String[]{null,"All dates"});
+        dateOpts.add(new String[]{"TODAY","Today"});
+        dateOpts.add(new String[]{"YESTERDAY","Yesterday"});
+        dateOpts.add(new String[]{"LAST7","Last 7 days"});
+        for(String d:dates) dateOpts.add(new String[]{d,d});
+        for(String[] o:dateOpts){
+            final String val=o[0];
+            TextView opt=filterOption(o[1],
+                val==null?selDate[0]==null:val.equals(selDate[0]));
+            opt.setOnClickListener(v->{ selDate[0]=val;
+                for(Runnable r:refreshers) r.run(); });
+            refreshers.add(()->styleFilterOption(opt,
+                val==null?selDate[0]==null:val.equals(selDate[0])));
+            body.addView(opt);
+        }
+        themedDialog("Filter activity",sv,
+            new String[]{"Reset","Show results"},new boolean[]{false,true},
+            new Runnable[]{
+                ()->{ activityFilter=0; activityDate=null;
+                    expandedDays.clear(); collapsedDays.clear(); buildPage(1); },
+                ()->{ activityFilter=selType[0]; activityDate=selDate[0];
+                    expandedDays.clear(); collapsedDays.clear(); buildPage(1); }
+            }).show();
+    }
+    TextView filterOption(String label,boolean selected){
+        TextView t=text((selected?"●  ":"○  ")+label,15,selected?TEAL:TEXT,selected);
+        t.setPadding(dp(12),dp(12),dp(12),dp(12));
+        t.setBackground(Ui.glassDeep(this,16));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.setMargins(0,dp(Ui.S1),0,dp(Ui.S1)); t.setLayoutParams(lp);
+        Ui.pressable(t);
+        return t;
+    }
+    void styleFilterOption(TextView t,boolean selected){
+        String s=t.getText().toString();
+        if(s.length()>3) s=s.substring(3);
+        t.setText((selected?"●  ":"○  ")+s);
+        t.setTextColor(selected?TEAL:TEXT);
+        t.setTypeface(selected?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
     }
     TextView dayHeader(String day){
         TextView dh=text(day.toUpperCase(Locale.US),12,TEAL,true);
@@ -1210,83 +1329,220 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** More tab = approved preview target design (v1.1.2): Accounts card
+     *  with connected dot, Settings rows with real wired toggles/values,
+     *  About and Help cards. Not a default checkbox list. */
     void moreScreen(){
-        header("More","Accounts & settings");
+        header("More","Accounts · Settings");
+        // ---- Accounts ----
         LinearLayout c=card(); c.addView(text("Accounts",20,TEXT,true));
         List<Models.Account> accounts=store.accounts();
-        if(accounts.isEmpty()) c.addView(text("No accounts yet.",14,MUTED,false));
+        if(accounts.isEmpty()){
+            TextView none=text("No accounts yet.",15,MUTED,false);
+            none.setPadding(0,dp(Ui.S2),0,0); c.addView(none);
+        }
         for(Models.Account a:accounts){
+            divider(c);
             LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
             TextView prov=text(a.provider,15,TEXT,true);
             prov.setSingleLine(true); prov.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            TextView lbl=text(a.label(),12,MUTED,false);
+            TextView lbl=text(a.label()+" · Connected",12,MUTED,false);
             lbl.setSingleLine(true); lbl.setEllipsize(android.text.TextUtils.TruncateAt.END);
             who.addView(prov); who.addView(lbl);
-            LinearLayout r=row(who);
-            Button test=button("Test",false);
-            test.setOnClickListener(v->testAccount(a));
-            Button edit=button("Edit",false);
-            edit.setOnClickListener(v->accountForm(a.provider,a));
-            who.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
-            r.addView(test); r.addView(edit);
+            LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0,dp(12),0,dp(12));
+            r.addView(who,new LinearLayout.LayoutParams(0,-2,1f));
+            View dot=new View(this);
+            GradientDrawable dg=new GradientDrawable(); dg.setShape(GradientDrawable.OVAL);
+            dg.setColor(0xFF34D399); dot.setBackground(dg);
+            LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(dp(8),dp(8));
+            dlp.rightMargin=dp(Ui.S2); r.addView(dot,dlp);
+            r.addView(text("›",20,MUTED,false));
+            r.setContentDescription(a.provider+", connected. Tap to edit.");
+            Ui.pressable(r);
+            r.setOnClickListener(v->accountForm(a.provider,a));
+            r.setOnLongClickListener(v->{ testAccount(a); return true; });
             c.addView(r);
         }
-        Button add=button("+  Add account",true);
-        add.setOnClickListener(v->providerPicker());
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.setMargins(0,dp(10),0,0); add.setLayoutParams(lp); c.addView(add);
+        divider(c);
+        LinearLayout addRow=new LinearLayout(this); addRow.setOrientation(LinearLayout.HORIZONTAL);
+        addRow.setGravity(Gravity.CENTER_VERTICAL);
+        addRow.setPadding(0,dp(12),0,dp(12));
+        LinearLayout addWho=new LinearLayout(this); addWho.setOrientation(LinearLayout.VERTICAL);
+        addWho.addView(text("Add account",15,TEXT,true));
+        TextView addSub=text("Drive · OneDrive · Dropbox · WebDAV…",12,MUTED,false);
+        addSub.setSingleLine(true); addSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        addWho.addView(addSub);
+        addRow.addView(addWho,new LinearLayout.LayoutParams(0,-2,1f));
+        addRow.addView(text("›",20,MUTED,false));
+        Ui.pressable(addRow);
+        addRow.setOnClickListener(v->providerPicker());
+        c.addView(addRow);
         content.addView(c);
 
+        // ---- Settings (rows wired to real settings, saved immediately) ----
+        final Models.Settings set=store.settings();
         LinearLayout s=card(); s.addView(text("Settings",20,TEXT,true));
-        Models.Settings set=store.settings();
-        CheckBox autosync=check("Autosync (automatic background sync)",set.autosync); s.addView(autosync);
-        s.addView(text("Autosync interval (minutes, min 15)",13,MUTED,false));
-        EditText interval=input("60",String.valueOf(set.intervalMinutes),false);
-        interval.setInputType(InputType.TYPE_CLASS_NUMBER); s.addView(interval);
-        CheckBox wifi=check("Sync only on Wi-Fi (unmetered)",set.wifiOnly); s.addView(wifi);
-        CheckBox charging=check("Sync only while charging",set.chargingOnly); s.addView(charging);
-        s.addView(text("Minimum battery % for autosync",13,MUTED,false));
-        EditText battery=input("15",String.valueOf(set.minBattery),false);
-        battery.setInputType(InputType.TYPE_CLASS_NUMBER); s.addView(battery);
-        s.addView(text("Max file size MB (0 = unlimited)",13,MUTED,false));
-        EditText maxFile=input("0",String.valueOf(set.maxFileMB),false);
-        maxFile.setInputType(InputType.TYPE_CLASS_NUMBER); s.addView(maxFile);
-        CheckBox notify=check("Notify when sync finishes",set.notify); s.addView(notify);
-        s.addView(text("Parallel transfers (cloud) — files uploaded/downloaded at once. "
-            +"4 is a good default; 6–8 can be faster on fast Wi-Fi, 1–2 gentler on slow networks",
-            13,MUTED,false));
-        Spinner parallel=spinner(new String[]{"1","2","4","6","8"},
-            String.valueOf(set.parallelTransfers)); s.addView(parallel);
-        Button save=button("Save settings",true);
-        save.setOnClickListener(v->{
-            Models.Settings ns=new Models.Settings();
-            ns.autosync=autosync.isChecked(); ns.wifiOnly=wifi.isChecked();
-            ns.chargingOnly=charging.isChecked(); ns.notify=notify.isChecked();
-            ns.hideExclusions=store.settings().hideExclusions;
-            try{ ns.parallelTransfers=Integer.parseInt(
-                parallel.getSelectedItem().toString()); }catch(Exception ignored){}
-            try{ ns.intervalMinutes=Math.max(15,Integer.parseInt(interval.getText().toString())); }catch(Exception ignored){}
-            try{ ns.minBattery=Integer.parseInt(battery.getText().toString()); }catch(Exception ignored){}
-            try{ ns.maxFileMB=Long.parseLong(maxFile.getText().toString()); }catch(Exception ignored){}
-            store.saveSettings(ns); Scheduler.apply(this);
-            toast("Settings saved");
-        });
-        s.addView(save);
+        divider(s);
+        s.addView(settingValueRow("Parallel transfers","Files at once",
+            String.valueOf(set.parallelTransfers),v->{
+                String[] opts={"1","2","4","6","8"};
+                LinearLayout body=new LinearLayout(this);
+                body.setOrientation(LinearLayout.VERTICAL);
+                body.addView(text("Files uploaded/downloaded at once. 4 is a good "
+                    +"default; 6–8 can be faster on fast Wi-Fi, 1–2 gentler on "
+                    +"slow networks.",15,MUTED,false));
+                final Dialog[] holder=new Dialog[1];
+                for(String o:opts){
+                    TextView opt=filterOption(o,o.equals(String.valueOf(set.parallelTransfers)));
+                    opt.setOnClickListener(x->{
+                        Models.Settings ns=store.settings();
+                        ns.parallelTransfers=Integer.parseInt(o);
+                        store.saveSettings(ns);
+                        if(holder[0]!=null) holder[0].dismiss();
+                        show("More");
+                    });
+                    body.addView(opt);
+                }
+                holder[0]=themedDialog("Parallel transfers",body,
+                    new String[]{"Cancel"},new boolean[]{false},new Runnable[]{null});
+                holder[0].show();
+            }));
+        divider(s);
+        s.addView(settingValueRow("Autosync interval","Background sync",
+            set.autosync?set.intervalMinutes+" min":"Off",v->{
+                Models.Settings cur=store.settings();
+                LinearLayout body=new LinearLayout(this);
+                body.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout trow=new LinearLayout(this);
+                trow.setOrientation(LinearLayout.HORIZONTAL);
+                trow.setGravity(Gravity.CENTER_VERTICAL);
+                trow.addView(text("Autosync",15,TEXT,true),
+                    new LinearLayout.LayoutParams(0,-2,1f));
+                Switch sw=new Switch(this); sw.setChecked(cur.autosync); styleSwitch(sw);
+                trow.addView(sw); body.addView(trow);
+                TextView il=text("Interval (minutes, min 15)",12,MUTED,false);
+                il.setPadding(0,dp(Ui.S3),0,0); body.addView(il);
+                EditText interval=input("60",String.valueOf(cur.intervalMinutes),false);
+                interval.setInputType(InputType.TYPE_CLASS_NUMBER); body.addView(interval);
+                themedDialog("Autosync interval",body,
+                    new String[]{"Cancel","Save"},new boolean[]{false,true},
+                    new Runnable[]{null,()->{
+                        Models.Settings ns=store.settings();
+                        ns.autosync=sw.isChecked();
+                        try{ ns.intervalMinutes=Math.max(15,
+                            Integer.parseInt(interval.getText().toString())); }
+                        catch(Exception ignored){}
+                        store.saveSettings(ns); Scheduler.apply(this); show("More");
+                    }}).show();
+            }));
+        divider(s);
+        s.addView(settingToggleRow("Wi-Fi only","Pause on mobile data",set.wifiOnly,
+            on->{ Models.Settings ns=store.settings(); ns.wifiOnly=on;
+                store.saveSettings(ns); Scheduler.apply(this); }));
+        divider(s);
+        s.addView(settingToggleRow("Notifications","Sync progress + result",set.notify,
+            on->{ Models.Settings ns=store.settings(); ns.notify=on;
+                store.saveSettings(ns); }));
+        divider(s);
+        s.addView(settingToggleRow("Charging only","Autosync while charging",
+            set.chargingOnly,
+            on->{ Models.Settings ns=store.settings(); ns.chargingOnly=on;
+                store.saveSettings(ns); Scheduler.apply(this); }));
+        divider(s);
+        s.addView(settingValueRow("Minimum battery","For autosync",
+            set.minBattery+"%",v->numberSettingDialog("Minimum battery %",
+                String.valueOf(store.settings().minBattery),val->{
+                    Models.Settings ns=store.settings();
+                    ns.minBattery=(int)Math.max(0,Math.min(100,val));
+                    store.saveSettings(ns); Scheduler.apply(this); })));
+        divider(s);
+        s.addView(settingValueRow("Max file size","0 = unlimited",
+            set.maxFileMB==0?"Unlimited":set.maxFileMB+" MB",
+            v->numberSettingDialog("Max file size MB (0 = unlimited)",
+                String.valueOf(store.settings().maxFileMB),val->{
+                    Models.Settings ns=store.settings();
+                    ns.maxFileMB=Math.max(0,val); store.saveSettings(ns); })));
         content.addView(s);
 
+        // ---- About + Help ----
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        addRow(about,"Version","1.1.1");
+        addRow(about,"Version","1.1.2");
         addRow(about,"Website","autosync.lightsout.in");
-        about.addView(text("Lights Autosync 1.1.1 — original lightweight clone of the Autosync concept.\n"
-            +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
-            +"• Passwords & tokens are encrypted with Android Keystore.\n"
-            +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
-            +"• Manual sync ignores Wi-Fi/battery limits; autosync respects them.",13,MUTED,false));
-        Button guide=button("Open Autosync user guide",false);
-        guide.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,
-            Uri.parse("https://metactrl.com/autosync/userguide/"))));
-        about.addView(guide);
         content.addView(about);
+
+        LinearLayout help=card(); help.addView(text("Help",20,TEXT,true));
+        divider(help);
+        help.addView(settingValueRow("Open Autosync user guide",
+            "autosync.lightsout.in/guide","›",
+            v->startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://autosync.lightsout.in/guide")))));
+        divider(help);
+        help.addView(settingValueRow("Support","autosync.lightsout.in/support","›",
+            v->startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://autosync.lightsout.in/support")))));
+        divider(help);
+        help.addView(settingValueRow("Privacy Policy","autosync.lightsout.in/privacy","›",
+            v->startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://autosync.lightsout.in/privacy")))));
+        content.addView(help);
+        Space tail=new Space(this);
+        content.addView(tail,new LinearLayout.LayoutParams(-1,dp(Ui.S4)));
+    }
+    void divider(LinearLayout parent){
+        View div=new View(this); div.setBackgroundColor(0x14FFFFFF);
+        parent.addView(div,new LinearLayout.LayoutParams(-1,1));
+    }
+    interface ToggleAction{ void apply(boolean on); }
+    interface NumberAction{ void apply(long value); }
+    View settingToggleRow(String title,String subtitle,boolean value,ToggleAction action){
+        LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0,dp(12),0,dp(12));
+        LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
+        who.addView(text(title,15,TEXT,true));
+        who.addView(text(subtitle,12,MUTED,false));
+        r.addView(who,new LinearLayout.LayoutParams(0,-2,1f));
+        Switch sw=new Switch(this); sw.setChecked(value); styleSwitch(sw);
+        sw.setContentDescription(title);
+        sw.setOnCheckedChangeListener((b,on)->action.apply(on));
+        r.addView(sw);
+        return r;
+    }
+    View settingValueRow(String title,String subtitle,String value,
+            View.OnClickListener onClick){
+        LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0,dp(12),0,dp(12));
+        LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
+        TextView t=text(title,15,TEXT,true);
+        t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView sub=text(subtitle,12,MUTED,false);
+        sub.setSingleLine(true); sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        who.addView(t); who.addView(sub);
+        r.addView(who,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView v=text(value,15,value.equals("›")?MUTED:TEAL,true);
+        v.setSingleLine(true);
+        r.addView(v);
+        if(!value.equals("›")){
+            TextView chev=text("›",20,MUTED,false);
+            chev.setPadding(dp(Ui.S2),0,0,0); r.addView(chev);
+        }
+        r.setContentDescription(title+", "+value);
+        Ui.pressable(r);
+        r.setOnClickListener(onClick);
+        return r;
+    }
+    void numberSettingDialog(String title,String current,NumberAction action){
+        EditText e=input("0",current,false);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        themedDialog(title,e,new String[]{"Cancel","Save"},
+            new boolean[]{false,true},new Runnable[]{null,()->{
+                try{ action.apply(Long.parseLong(e.getText().toString())); }
+                catch(Exception ignored){}
+                show("More");
+            }}).show();
     }
     void testAccount(Models.Account a){
         toast("Testing "+a.provider+" …");
