@@ -21,7 +21,7 @@ import android.widget.TextView;
 
 /**
  * Design system (v1.1.1) — React Bits-style effects recreated natively in Java.
- * v1.1.1 adds manual swipe paging, custom-drawn icons and the storage ring.
+ * v1.1.1 added manual swipe paging, custom-drawn icons and the storage ring.
  * Tokens: 8-point spacing grid, 4-step type scale, layered glass, ambient light.
  * No React/WebView, no blur: translucent gradients + highlight strokes keep 60fps
  * and the APK small. Reusable as the app grows: every screen builds from these.

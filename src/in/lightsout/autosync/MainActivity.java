@@ -276,7 +276,13 @@ public class MainActivity extends Activity {
         navPill.setPadding(pad,pad,pad,pad);
         navIndicator=new View(this);
         navIndicator.setBackground(Ui.navIndicator(this));
-        navPill.addView(navIndicator,new FrameLayout.LayoutParams(0,-1));
+        // FIX (v1.1.1 re-release): indicator must NOT be MATCH_PARENT height inside a
+        // wrap-content FrameLayout — Android measures a MATCH_PARENT child of
+        // an AT_MOST parent as EXACTLY the full available height, which made
+        // the nav pill fill the screen and squeezed the pager to 0 height.
+        FrameLayout.LayoutParams indLp=new FrameLayout.LayoutParams(0,dp(60));
+        indLp.gravity=Gravity.CENTER_VERTICAL;
+        navPill.addView(navIndicator,indLp);
         LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
         int[] kinds={Ui.IconView.OVERVIEW,Ui.IconView.ACTIVITY,
             Ui.IconView.FOLDER,Ui.IconView.MORE};
@@ -298,9 +304,9 @@ public class MainActivity extends Activity {
             cell.addView(label);
             Ui.pressable(cell);
             cell.setOnClickListener(v->show(TABS[idx]));
-            row.addView(cell,new LinearLayout.LayoutParams(0,-2,1f));
+            row.addView(cell,new LinearLayout.LayoutParams(0,-1,1f));
         }
-        navPill.addView(row,new FrameLayout.LayoutParams(-1,-2));
+        navPill.addView(row,new FrameLayout.LayoutParams(-1,dp(60)));
         navPill.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,orr,ob)->{
             int inner=(r-l)-navPill.getPaddingLeft()-navPill.getPaddingRight();
             if(inner<=0) return;
@@ -309,7 +315,7 @@ public class MainActivity extends Activity {
             navIndicator.setLayoutParams(lp);
             updateNav(navProgress);
         });
-        navWrap.addView(navPill,new LinearLayout.LayoutParams(-1,-2));
+        navWrap.addView(navPill,new LinearLayout.LayoutParams(-1,dp(72))); // fixed height: content flexes, nav never stretches
     }
     /** Indicator + icon/label colours follow swipe progress (0..3). */
     void updateNav(float progress){
