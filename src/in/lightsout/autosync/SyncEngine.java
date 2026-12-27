@@ -47,9 +47,9 @@ public class SyncEngine {
             }
             b.append("\n\n✓ Already synced — will skip: ").append(skipped)
              .append(" files / ").append(MainActivity.fmtBytes(skippedBytes));
-            b.append("\n⬆ To upload: ").append(upload).append(" files / ").append(MainActivity.fmtBytes(uploadBytes));
-            b.append("\n⬇ To download: ").append(download).append(" files / ").append(MainActivity.fmtBytes(downloadBytes));
-            b.append("\n🗑 To delete: ").append(deleteLocal+deleteRemote).append(" files")
+            b.append("\n↑ To upload: ").append(upload).append(" files / ").append(MainActivity.fmtBytes(uploadBytes));
+            b.append("\n↓ To download: ").append(download).append(" files / ").append(MainActivity.fmtBytes(downloadBytes));
+            b.append("\nTo delete: ").append(deleteLocal+deleteRemote).append(" files")
              .append(" (device ").append(deleteLocal).append(", cloud ").append(deleteRemote).append(")");
             if(excluded>0) b.append("\nExcluded by rules/size: ").append(excluded).append(" files");
             appendList(b,"\n\nWill upload:",uploadList);

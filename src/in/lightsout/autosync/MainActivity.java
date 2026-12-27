@@ -23,7 +23,20 @@ public class MainActivity extends Activity {
     static final int BG=Ui.BG, CARD=0xFF161D1B, CARD2=0xFF1E2825,
         TEAL=Ui.TEAL, TEALD=Ui.DEEP, TEXT=Ui.TEXT, MUTED=Ui.MUTED, RED=0xFFFCA5A5;
     private int enterIndex=0;
-    private Store store; private LinearLayout root, content, nav;
+    private Store store; private LinearLayout root, content;
+    // Swipe pager: one page per tab, manual drag-follow/snap (Ui.Pager).
+    static final String[] TABS={"Overview","Activity","Folders","More"};
+    private Ui.Pager pager;
+    private final LinearLayout[] pageContent=new LinearLayout[4];
+    private final View[] pageRoot=new View[4];
+    private final boolean[] pageDirty={true,true,true,true};
+    private int tabIndex=0; private boolean subScreen=false;
+    private float navProgress=0f;
+    private View navIndicator; private FrameLayout navPill;
+    private final Ui.IconView[] navIcons=new Ui.IconView[4];
+    private final TextView[] navLabels=new TextView[4];
+    private int activityFilter=0;
+    static final String[] FILTERS={"All","Uploads","Downloads","Errors","Skipped"};
     private String tab="Overview";
     private Models.Pair draftPair; private Models.Account draftAccount;
     private EditText remotePathField; private TextView localFolderView, driveStatusView;
@@ -36,21 +49,58 @@ public class MainActivity extends Activity {
         store=new Store(this);
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(Ui.ambientBg());
+        // Bottom inset goes to the nav wrap so the pill floats above the
+        // gesture bar and every tab (incl. More) stays fully on screen.
+        final LinearLayout navWrap=new LinearLayout(this);
+        navWrap.setOrientation(LinearLayout.VERTICAL);
+        navWrap.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
         root.setOnApplyWindowInsetsListener((v,insets)->{
-            v.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
+            v.setPadding(0,insets.getSystemWindowInsetTop(),0,0);
+            navWrap.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),
+                insets.getSystemWindowInsetBottom()+dp(Ui.S2));
             return insets;
         });
-        content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll=new ScrollView(this); scroll.addView(content);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
-        nav=new LinearLayout(this); nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackground(Ui.glass(this,0)); nav.setPadding(dp(Ui.S2),dp(Ui.S2),dp(Ui.S2),dp(Ui.S2));
-        root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        pager=new Ui.Pager(this);
+        pager.setListener(new Ui.Pager.Listener(){
+            public boolean canSwipe(){ return !subScreen; }
+            public void onDragStart(int neighbor){
+                if(pageDirty[neighbor]) buildPage(neighbor);
+            }
+            public void onProgress(float progress){ updateNav(progress); }
+            public void onSettled(int index){
+                tabIndex=index; tab=TABS[index]; subScreen=false;
+                content=pageContent[index];
+                updateNav(index);
+                if(index==0&&SyncService.isRunning()) buildPage(0);
+            }
+        });
+        for(int i=0;i<TABS.length;i++){
+            LinearLayout page=new LinearLayout(this);
+            page.setOrientation(LinearLayout.VERTICAL);
+            pageContent[i]=page;
+            if(i==1){ // Activity: fixed header/actions, own scrolling list
+                pageRoot[i]=page;
+            } else {
+                ScrollView scroll=new ScrollView(this);
+                scroll.setFillViewport(true);
+                scroll.addView(page,new ViewGroup.LayoutParams(-1,-2));
+                pageRoot[i]=scroll;
+            }
+            pager.addView(pageRoot[i],new FrameLayout.LayoutParams(-1,-1));
+        }
+        root.addView(pager,new LinearLayout.LayoutParams(-1,0,1f));
+        buildNav(navWrap);
+        root.addView(navWrap,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);
-        buildNav(); show("Overview");
+        pager.setCurrent(0);
+        for(int i=0;i<TABS.length;i++) buildPage(i);
+        content=pageContent[0]; tab="Overview"; tabIndex=0; updateNav(0);
         handleOAuth(getIntent());
         syncDone=new BroadcastReceiver(){
-            public void onReceive(Context c,Intent i){ show(tab); }
+            public void onReceive(Context c,Intent i){
+                for(int j=0;j<TABS.length;j++) if(j!=tabIndex) pageDirty[j]=true;
+                if(!subScreen) buildPage(tabIndex);
+            }
         };
         IntentFilter f=new IntentFilter("in.lightsout.autosync.SYNC_DONE");
         if(Build.VERSION.SDK_INT>=33) registerReceiver(syncDone,f,Context.RECEIVER_NOT_EXPORTED);
@@ -64,6 +114,7 @@ public class MainActivity extends Activity {
     TextView text(String s,int size,int color,boolean bold){
         TextView t=new TextView(this); t.setText(s); t.setTextSize(Ui.type(size)); t.setTextColor(color);
         t.setLineSpacing(0,1.15f);
+        t.setFontFeatureSettings("tnum"); // tabular numbers: values never jitter
         if(bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
@@ -128,14 +179,34 @@ public class MainActivity extends Activity {
         for(View v:views) r.addView(v);
         return r;
     }
-    void addRow(LinearLayout parent,String label,String value){
+    /** Aligned label/value grid: label left, value right, tabular numbers. */
+    void addRow(LinearLayout parent,String label,String value){ addRow(parent,label,value,TEXT); }
+    void addRow(LinearLayout parent,String label,String value,int valueColor){
+        boolean hasRow=false;
+        for(int i=0;i<parent.getChildCount();i++)
+            if(parent.getChildAt(i) instanceof LinearLayout) hasRow=true;
+        if(hasRow){
+            View div=new View(this); div.setBackgroundColor(0x14FFFFFF);
+            parent.addView(div,new LinearLayout.LayoutParams(-1,1));
+        }
         LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setPadding(0,dp(3),0,dp(3));
-        TextView l=text(label,14,MUTED,false);
-        TextView v=text(value,14,TEXT,false); v.setGravity(Gravity.END);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0,dp(Ui.S2),0,dp(Ui.S2));
+        TextView l=text(label,15,MUTED,false);
+        TextView v=text(value,15,valueColor,true); v.setGravity(Gravity.END);
+        v.setSingleLine(true); v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams vlp=new LinearLayout.LayoutParams(-2,-2);
+        vlp.leftMargin=dp(Ui.S3);
         r.addView(l,new LinearLayout.LayoutParams(0,-2,1f));
-        r.addView(v,new LinearLayout.LayoutParams(0,-2,1.4f));
+        r.addView(v,vlp);
         parent.addView(r);
+    }
+    static int lerpColor(int a,int b,float f){
+        f=Math.max(0f,Math.min(1f,f));
+        int r=(int)(Color.red(a)+(Color.red(b)-Color.red(a))*f);
+        int g=(int)(Color.green(a)+(Color.green(b)-Color.green(a))*f);
+        int bl=(int)(Color.blue(a)+(Color.blue(b)-Color.blue(a))*f);
+        return Color.rgb(r,g,bl);
     }
     void toast(String m){ Toast.makeText(this,m,Toast.LENGTH_LONG).show(); }
     GradientDrawable roundStroke(int color,int radius,int strokeColor){
@@ -189,40 +260,136 @@ public class MainActivity extends Activity {
     void header(String title,String subtitle){
         LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.VERTICAL);
         h.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S2));
-        TextView ht=text(title,28,TEXT,true); ht.setLetterSpacing(-0.01f); h.addView(ht);
-        if(subtitle!=null) h.addView(text(subtitle,12,TEAL,true));
+        TextView ht=text(title,40,TEXT,true); ht.setLetterSpacing(-0.02f); h.addView(ht);
+        if(subtitle!=null){
+            TextView st=text(subtitle.toUpperCase(Locale.US),12,TEAL,true);
+            st.setLetterSpacing(0.14f); st.setPadding(0,dp(Ui.S1),0,0); h.addView(st);
+        }
         content.addView(h);
     }
-    void buildNav(){
-        nav.removeAllViews();
-        String[][] items={{"▦","Overview"},{"⇄","Activity"},{"🗂","Folders"},{"•••","More"}};
-        for(String[] it:items){
+    /** Floating glass bottom nav: 4 equal cells, sliding indicator pill. */
+    void buildNav(LinearLayout navWrap){
+        navPill=new FrameLayout(this);
+        navPill.setBackground(Ui.glass(this,28));
+        navPill.setElevation(dp(Ui.S3));
+        int pad=dp(6);
+        navPill.setPadding(pad,pad,pad,pad);
+        navIndicator=new View(this);
+        navIndicator.setBackground(Ui.navIndicator(this));
+        navPill.addView(navIndicator,new FrameLayout.LayoutParams(0,-1));
+        LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
+        int[] kinds={Ui.IconView.OVERVIEW,Ui.IconView.ACTIVITY,
+            Ui.IconView.FOLDER,Ui.IconView.MORE};
+        for(int i=0;i<TABS.length;i++){
+            final int idx=i;
             LinearLayout cell=new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER); cell.setPadding(0,dp(Ui.S2),0,dp(Ui.S2));
-            boolean active=tab.equals(it[1]);
-            if(active) cell.setBackground(Ui.glass(this,24));
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(0,dp(Ui.S2),0,dp(Ui.S2));
+            cell.setContentDescription(TABS[i]+" tab");
+            Ui.IconView icon=new Ui.IconView(this,kinds[i],MUTED);
+            navIcons[i]=icon;
+            cell.addView(icon,new LinearLayout.LayoutParams(dp(Ui.S4),dp(Ui.S4)));
+            TextView label=text(TABS[i],12,MUTED,false);
+            label.setGravity(Gravity.CENTER); label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            navLabels[i]=label;
+            LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(-1,-2);
+            llp.topMargin=dp(Ui.S1); label.setLayoutParams(llp);
+            cell.addView(label);
             Ui.pressable(cell);
-            TextView icon=text(it[0],17,active?TEAL:MUTED,true); icon.setGravity(Gravity.CENTER);
-            TextView label=text(it[1],12,active?TEXT:MUTED,active); label.setGravity(Gravity.CENTER);
-            cell.addView(icon); cell.addView(label);
-            cell.setOnClickListener(v->show(it[1]));
-            nav.addView(cell,new LinearLayout.LayoutParams(0,-2,1f));
+            cell.setOnClickListener(v->show(TABS[idx]));
+            row.addView(cell,new LinearLayout.LayoutParams(0,-2,1f));
+        }
+        navPill.addView(row,new FrameLayout.LayoutParams(-1,-2));
+        navPill.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,orr,ob)->{
+            int inner=(r-l)-navPill.getPaddingLeft()-navPill.getPaddingRight();
+            if(inner<=0) return;
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)navIndicator.getLayoutParams();
+            lp.width=inner/TABS.length;
+            navIndicator.setLayoutParams(lp);
+            updateNav(navProgress);
+        });
+        navWrap.addView(navPill,new LinearLayout.LayoutParams(-1,-2));
+    }
+    /** Indicator + icon/label colours follow swipe progress (0..3). */
+    void updateNav(float progress){
+        navProgress=progress;
+        if(navPill==null) return;
+        int inner=navPill.getWidth()-navPill.getPaddingLeft()-navPill.getPaddingRight();
+        if(inner>0&&navIndicator!=null)
+            navIndicator.setTranslationX(progress*(inner/(float)TABS.length));
+        for(int i=0;i<TABS.length;i++){
+            float f=Math.max(0f,1f-Math.abs(progress-i));
+            if(navIcons[i]!=null) navIcons[i].setColor(lerpColor(MUTED,TEAL,f));
+            if(navLabels[i]!=null){
+                navLabels[i].setTextColor(lerpColor(MUTED,TEXT,f));
+                navLabels[i].setTypeface(f>0.5f?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
+            }
         }
     }
-    void show(String t){
-        tab=t; enterIndex=0; buildNav(); content.removeAllViews();
-        switch(t){
-            case "Activity": activityScreen(); break;
-            case "Folders": foldersScreen(); break;
-            case "More": moreScreen(); break;
+    int tabIndexOf(String t){
+        for(int i=0;i<TABS.length;i++) if(TABS[i].equals(t)) return i;
+        return 0;
+    }
+    void buildPage(int index){
+        LinearLayout saved=content;
+        content=pageContent[index]; enterIndex=0;
+        content.removeAllViews();
+        switch(index){
+            case 1: activityScreen(); break;
+            case 2: foldersScreen(); break;
+            case 3: moreScreen(); break;
             default: overviewScreen();
         }
+        pageDirty[index]=false;
+        content=pageContent[tabIndex];
+        if(saved!=null&&subScreen) content=saved;
+    }
+    void markOthersDirty(int index){
+        for(int j=0;j<TABS.length;j++) if(j!=index) pageDirty[j]=true;
+    }
+    /** Go to a tab: same tab rebuilds in place, another tab slides to it. */
+    void show(String t){
+        int index=tabIndexOf(t);
+        if(index==tabIndex&&!pager.isAnimating()){
+            subScreen=false; tab=t;
+            buildPage(index); markOthersDirty(index);
+            content=pageContent[index];
+            updateNav(index);
+            return;
+        }
+        if(subScreen) pageDirty[tabIndex]=true; // form abandoned: rebuild on return
+        subScreen=false; tab=t;
+        if(pageDirty[index]) buildPage(index);
+        pager.goTo(index);
+    }
+    /** Sub-screens (forms) live inside their tab page; swipe is paused. */
+    void enterSub(String t){
+        int index=tabIndexOf(t);
+        tab=t; tabIndex=index; subScreen=true;
+        pager.setCurrent(index);
+        content=pageContent[index];
+        content.removeAllViews();
+        if(pageRoot[index] instanceof ScrollView)
+            ((ScrollView)pageRoot[index]).scrollTo(0,0);
+        updateNav(index);
     }
     static String fmtBytes(long b){
         if(b<0) return "—";
         String[] u={"B","KB","MB","GB","TB"}; double v=b; int i=0;
         while(v>=1024&&i<u.length-1){ v/=1024; i++; }
         return String.format(Locale.US,i==0?"%.0f %s":"%.2f %s",v,u[i]);
+    }
+    /** Human duration: 45s, 23m 30s, 1h 5m. */
+    static String fmtDuration(long sec){
+        if(sec<0) return "—";
+        if(sec<60) return sec+"s";
+        if(sec<3600){
+            long m=sec/60, r=sec%60;
+            return r==0?m+"m":m+"m "+r+"s";
+        }
+        long h=sec/3600, m=(sec%3600)/60;
+        return m==0?h+"h":h+"h "+m+"m";
     }
     static String fmtTime(long ms){
         if(ms<=0) return "—";
@@ -239,9 +406,10 @@ public class MainActivity extends Activity {
         // Full-bleed hero: ambient light, ONE key number first, primary action.
         Ui.HeroView hero=new Ui.HeroView(this);
         hero.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S6));
-        hero.addView(text("◉  LIGHTS AUTOSYNC",12,TEAL,true));
+        TextView brand=text("LIGHTS AUTOSYNC",12,TEAL,true);
+        brand.setLetterSpacing(0.22f); hero.addView(brand);
         hero.addView(text(running?"Syncing now":"Files synced",12,MUTED,false));
-        TextView big=text("0",28,TEXT,true); big.setLetterSpacing(-0.02f);
+        TextView big=text("0",40,TEXT,true); big.setLetterSpacing(-0.02f);
         hero.addView(big);
         if(running){
             int tf=Math.max(1,st.optInt("progTotalFiles"));
@@ -250,14 +418,14 @@ public class MainActivity extends Activity {
             long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
             hero.addView(text(st.optInt("progDoneFiles")+" / "+st.optInt("progTotalFiles")+" files"
                 +(spd>1024?"  •  "+fmtBytes(spd)+"/s":"")
-                +(eta>0?"  •  ETA "+eta+"s":""),12,MUTED,false));
+                +(eta>0?"  •  ETA "+fmtDuration(eta):""),12,MUTED,false));
         } else {
             long total=(long)st.optInt("uploaded")+st.optInt("downloaded")+st.optInt("skipped");
             Ui.countUp(big,total,"");
             hero.addView(text("last sync  •  "+fmtTime(st.optLong("lastEnd"))
                 +"  •  "+enabled+" pair"+(enabled==1?"":"s")+" on",12,MUTED,false));
         }
-        Button heroSync=button(running?"⟳   Syncing…":"⟳   Sync now",true);
+        Button heroSync=button(running?"Syncing…":"Sync now",true);
         heroSync.setEnabled(!running);
         heroSync.setOnClickListener(v->startSync());
         LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);
@@ -270,10 +438,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams clp=(LinearLayout.LayoutParams)c.getLayoutParams();
         clp.topMargin=-dp(Ui.S4); c.setLayoutParams(clp);
         addRow(c,"Last sync",fmtTime(st.optLong("lastStart")));
-        addRow(c,"ended at",fmtTime(st.optLong("lastEnd")));
-        addRow(c,"Duration",st.optLong("durationSec")+" seconds");
-        addRow(c,"Status",SyncService.isRunning()?"Syncing…":st.optString("state","Ready"));
-        addRow(c,"Sync scheduled",s.autosync?("every "+s.intervalMinutes+" min"):"(autosync disabled)");
+        addRow(c,"Ended",fmtTime(st.optLong("lastEnd")));
+        addRow(c,"Duration",fmtDuration(st.optLong("durationSec")));
+        addRow(c,"Status",SyncService.isRunning()?"Syncing…":st.optString("state","Ready"),TEAL);
+        addRow(c,"Autosync",s.autosync?("every "+s.intervalMinutes+" min"):"Off");
         content.addView(c);
         if(SyncService.isRunning()){
             int df=st.optInt("progDoneFiles"), tf=st.optInt("progTotalFiles");
@@ -285,7 +453,7 @@ public class MainActivity extends Activity {
             addRow(pc,"Already synced (skip)",st.optInt("progSkipped")+" files");
             long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
             if(spd>1024) addRow(pc,"Speed",fmtBytes(spd)+"/s"
-                +(eta>0?" • ETA "+eta+"s":"")
+                +(eta>0?" • ETA "+fmtDuration(eta):"")
                 +(st.optInt("progActive")>1?" • "+st.optInt("progActive")+" files at once":""));
             String cur=st.optString("progCurrent","");
             if(!cur.isEmpty()) addRow(pc,"Current file",cur);
@@ -304,7 +472,7 @@ public class MainActivity extends Activity {
             LinearLayout w=card();
             TextView t=text("No folder pair configured and enabled. Nothing to sync.",15,RED,false);
             t.setGravity(Gravity.CENTER); w.addView(t);
-            Button add=button("＋  Add folder pair",true);
+            Button add=button("+  Add folder pair",true);
             add.setOnClickListener(v->pairForm(null));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.setMargins(0,dp(10),0,0); add.setLayoutParams(lp); w.addView(add);
@@ -318,11 +486,11 @@ public class MainActivity extends Activity {
             content.addView(w);
         }
         LinearLayout rc=card(); rc.addView(text("Recent changes",20,TEXT,true));
-        addRow(rc,"Upload",st.optInt("uploaded")+" files / "+fmtBytes(st.optLong("bytesUp")));
-        addRow(rc,"Download",st.optInt("downloaded")+" files / "+fmtBytes(st.optLong("bytesDown")));
-        addRow(rc,"Deleted in device",st.optInt("deletedLocal")+" files");
-        addRow(rc,"Deleted in cloud storage",st.optInt("deletedRemote")+" files");
-        addRow(rc,"Skipped (already synced)",st.optInt("skipped")+" files / "+fmtBytes(st.optLong("skippedBytes")));
+        addRow(rc,"↑ Uploaded",st.optInt("uploaded")+" files · "+fmtBytes(st.optLong("bytesUp")));
+        addRow(rc,"↓ Downloaded",st.optInt("downloaded")+" files · "+fmtBytes(st.optLong("bytesDown")));
+        addRow(rc,"Deleted on device",st.optInt("deletedLocal")+" files");
+        addRow(rc,"Deleted in cloud",st.optInt("deletedRemote")+" files");
+        addRow(rc,"✓ Skipped (already synced)",st.optInt("skipped")+" · "+fmtBytes(st.optLong("skippedBytes")));
         content.addView(rc);
 
         List<Models.Account> accounts=store.accounts();
@@ -330,7 +498,7 @@ public class MainActivity extends Activity {
             LinearLayout w=card();
             w.addView(text("Cloud storage",20,TEXT,true));
             w.addView(text("No account connected yet.",14,MUTED,false));
-            Button add=button("＋  Add account",true);
+            Button add=button("+  Add account",true);
             add.setOnClickListener(v->providerPicker());
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.setMargins(0,dp(10),0,0); add.setLayoutParams(lp); w.addView(add);
@@ -339,24 +507,55 @@ public class MainActivity extends Activity {
         for(Models.Account a:accounts){
             LinearLayout w=card();
             w.addView(text("Cloud storage",20,TEXT,true));
-            TextView p=text(a.provider,16,TEXT,true); p.setGravity(Gravity.CENTER); w.addView(p);
             String info=st.optString("accountInfo_"+a.id,"");
-            TextView who=text(info.isEmpty()?a.label():info,14,MUTED,false);
-            who.setGravity(Gravity.CENTER); w.addView(who);
+            addRow(w,a.provider,info.isEmpty()?a.label():info);
             String q=st.optString("quota_"+a.id,"");
+            long used=-1,total=-1;
             if(q.contains(":")){
                 String[] parts=q.split(":");
-                long used=Long.parseLong(parts[0]), total=Long.parseLong(parts[1]);
-                if(used>=0) addRow(w,"Storage used",fmtBytes(used)
-                    +(total>0?" ("+Math.round(used*100.0/total)+"%)":""));
+                try{ used=Long.parseLong(parts[0]); total=Long.parseLong(parts[1]); }
+                catch(Exception ignored){}
+            }
+            // Variant B: ring donut, % in centre, aligned Used/Available/Quota.
+            LinearLayout ringRow=new LinearLayout(this);
+            ringRow.setOrientation(LinearLayout.HORIZONTAL);
+            ringRow.setGravity(Gravity.CENTER_VERTICAL);
+            ringRow.setPadding(0,dp(Ui.S3),0,dp(Ui.S2));
+            FrameLayout ringBox=new FrameLayout(this);
+            Ui.RingView ring=new Ui.RingView(this);
+            float frac=(used>=0&&total>0)?(float)used/total:0f;
+            ring.setContentDescription("Storage used "+Math.round(frac*100)+"%");
+            ringBox.addView(ring,new FrameLayout.LayoutParams(-1,-1));
+            LinearLayout centre=new LinearLayout(this);
+            centre.setOrientation(LinearLayout.VERTICAL);
+            centre.setGravity(Gravity.CENTER);
+            TextView pct=text(total>0?Math.round(frac*100)+"%":"—",20,TEXT,true);
+            pct.setGravity(Gravity.CENTER); centre.addView(pct);
+            TextView usedLbl=text("USED",12,MUTED,false);
+            usedLbl.setGravity(Gravity.CENTER); usedLbl.setLetterSpacing(0.08f);
+            centre.addView(usedLbl);
+            ringBox.addView(centre,new FrameLayout.LayoutParams(-1,-1));
+            ringRow.addView(ringBox,new LinearLayout.LayoutParams(dp(128),dp(128)));
+            LinearLayout stats=new LinearLayout(this);
+            stats.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams stlp=new LinearLayout.LayoutParams(0,-2,1f);
+            stlp.leftMargin=dp(Ui.S3); stats.setLayoutParams(stlp);
+            if(used>=0){
+                addRow(stats,"Used",fmtBytes(used));
                 if(total>0){
-                    addRow(w,"Storage available",fmtBytes(Math.max(0,total-used))
-                        +" ("+Math.round(Math.max(0,total-used)*100.0/total)+"%)");
-                    addRow(w,"Storage quota",fmtBytes(total));
+                    long avail=Math.max(0,total-used);
+                    addRow(stats,"Available",fmtBytes(avail));
+                    addRow(stats,"Quota",fmtBytes(total));
+                } else {
+                    addRow(stats,"Available","—");
+                    addRow(stats,"Quota","—");
                 }
             } else {
-                addRow(w,"Storage","sync once to read quota");
+                stats.addView(text("Sync once to read quota",12,MUTED,false));
             }
+            ringRow.addView(stats);
+            w.addView(ringRow);
+            ring.setFraction(frac);
             content.addView(w);
         }
         Space tail=new Space(this);
@@ -374,11 +573,13 @@ public class MainActivity extends Activity {
         }
         Scheduler.startSync(this);
         toast("Sync started");
-        content.postDelayed(()->show("Overview"),600);
+        content.postDelayed(()->{ if(tab.equals("Overview")&&!subScreen) show("Overview");
+            else pageDirty[0]=true; },600);
     }
 
     void activityScreen(){
-        header("Activity","Sync history");
+        header("Activity",activityFilter==0?"Sync history"
+            :"Sync history · "+FILTERS[activityFilter]);
         String h=store.history();
         String[] lines=h.isEmpty()?new String[0]:h.split("\n");
         int up=0,down=0,err=0,skip=0;
@@ -388,73 +589,181 @@ public class MainActivity extends Activity {
             else if(l.contains("  ERROR ")) err++;
             else if(l.contains("Skipped")) skip++;
         }
-        LinearLayout sum=card();
+        // Equal-width summary chips, one line each.
         LinearLayout chips=new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.addView(statChip("⬆ "+up+" uploaded",TEAL),new LinearLayout.LayoutParams(0,-2,1f));
-        chips.addView(statChip("⬇ "+down+" downloaded",0xFF7DD3FC),new LinearLayout.LayoutParams(0,-2,1f));
-        chips.addView(statChip("✓ "+skip+" skipped",MUTED),new LinearLayout.LayoutParams(0,-2,1f));
-        chips.addView(statChip("⚠ "+err+" errors",err>0?RED:MUTED),new LinearLayout.LayoutParams(0,-2,1f));
-        sum.addView(chips); content.addView(sum);
-        if(lines.length==0){
-            LinearLayout c=card(); c.addView(text("No sync activity yet.",14,MUTED,false)); content.addView(c);
-        }
-        String day="";
-        int shown=0;
-        for(String line:lines){
-            if(line.trim().isEmpty()) continue;
-            if(++shown>200) break;
-            String time="",msg=line;
-            if(line.length()>15&&line.charAt(2)==' '){
-                time=line.substring(0,15).trim(); msg=line.substring(15).trim();
-            }
-            String d=time.length()>=6?time.substring(0,6):"";
-            if(!d.equals(day)){
-                day=d;
-                TextView dh=text(day,13,TEAL,true);
-                dh.setPadding(dp(18),dp(12),dp(18),dp(2)); content.addView(dh);
-            }
-            content.addView(historyRow(time,msg));
-        }
-        if(lines.length>200){
-            TextView more=text("Showing latest 200 entries",12,MUTED,false);
-            more.setGravity(Gravity.CENTER); more.setPadding(0,dp(8),0,0); content.addView(more);
-        }
-        LinearLayout r=new LinearLayout(this); r.setPadding(dp(14),dp(10),dp(14),dp(18));
+        chips.setPadding(dp(12),dp(Ui.S2),dp(12),dp(Ui.S2));
+        chips.addView(summaryChip("↑ "+up,"uploaded",TEAL),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(summaryChip("↓ "+down,"downloaded",0xFF7DD3FC),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(summaryChip("✓ "+skip,"skipped",MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(summaryChip("! "+err,"errors",err>0?RED:MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+        content.addView(chips);
+
+        // Sticky actions: outside the scrolling list, always reachable.
+        LinearLayout actions=new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setBackgroundColor(0xE6061A16);
+        actions.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
         Button clear=button("Clear history",false);
+        clear.setSingleLine(true); clear.setPadding(dp(Ui.S2),0,dp(Ui.S2),0);
         clear.setOnClickListener(v->confirmDialog("Clear history?","All sync history entries will be removed.","Clear",
             ()->{ store.clearHistory(); show("Activity"); }));
         Models.Settings st=store.settings();
         Button hide=button(st.hideExclusions?"Show exclusions":"Hide exclusions",false);
+        hide.setSingleLine(true); hide.setPadding(dp(Ui.S2),0,dp(Ui.S2),0);
         hide.setOnClickListener(v->{
             Models.Settings ns=store.settings(); ns.hideExclusions=!ns.hideExclusions;
             store.saveSettings(ns); show("Activity");
         });
-        r.addView(clear); r.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
-        r.addView(hide); content.addView(r);
+        LinearLayout.LayoutParams alp=new LinearLayout.LayoutParams(0,-2,1f);
+        alp.rightMargin=dp(Ui.S2); clear.setLayoutParams(alp);
+        LinearLayout.LayoutParams alp2=new LinearLayout.LayoutParams(0,-2,1f);
+        alp2.rightMargin=dp(Ui.S2); hide.setLayoutParams(alp2);
+        actions.addView(clear); actions.addView(hide);
+        LinearLayout filterBtn=new LinearLayout(this);
+        filterBtn.setOrientation(LinearLayout.HORIZONTAL);
+        filterBtn.setGravity(Gravity.CENTER);
+        filterBtn.setBackground(Ui.glass(this,32));
+        filterBtn.setPadding(dp(12),0,dp(12),0);
+        filterBtn.setContentDescription("Filter activity, currently "+FILTERS[activityFilter]);
+        Ui.IconView filterIcon=new Ui.IconView(this,Ui.IconView.FILTER,
+            activityFilter==0?MUTED:TEAL);
+        filterBtn.addView(filterIcon,new LinearLayout.LayoutParams(dp(20),dp(20)));
+        Ui.pressable(filterBtn);
+        filterBtn.setOnClickListener(v->{
+            activityFilter=(activityFilter+1)%FILTERS.length;
+            toast("Showing: "+FILTERS[activityFilter]);
+            buildPage(1);
+        });
+        actions.addView(filterBtn,new LinearLayout.LayoutParams(dp(Ui.S7),dp(Ui.S7)));
+        content.addView(actions);
+        View actionsDiv=new View(this); actionsDiv.setBackgroundColor(0x1F5EEAD4);
+        content.addView(actionsDiv,new LinearLayout.LayoutParams(-1,1));
+
+        // Scrolling list with sticky (pinned) day header overlay.
+        FrameLayout listWrap=new FrameLayout(this);
+        ScrollView listScroll=new ScrollView(this);
+        listScroll.setFillViewport(true);
+        LinearLayout rows=new LinearLayout(this); rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(0,dp(Ui.S2),0,dp(Ui.S4));
+        listScroll.addView(rows,new ViewGroup.LayoutParams(-1,-2));
+        listWrap.addView(listScroll,new FrameLayout.LayoutParams(-1,-1));
+        TextView pinned=dayHeader("");
+        pinned.setBackgroundColor(0xF2061A16);
+        pinned.setVisibility(View.GONE);
+        listWrap.addView(pinned,new FrameLayout.LayoutParams(-1,-2));
+        content.addView(listWrap,new LinearLayout.LayoutParams(-1,0,1f));
+
+        List<View> dayHeaders=new ArrayList<>();
+        List<String> dayNames=new ArrayList<>();
+        String day="";
+        int shown=0, matched=0;
+        for(String line:lines){
+            if(line.trim().isEmpty()) continue;
+            String time="",msg=line;
+            if(line.length()>15&&line.charAt(2)==' '){
+                time=line.substring(0,15).trim(); msg=line.substring(15).trim();
+            }
+            if(!matchesFilter(msg)) continue;
+            matched++;
+            if(++shown>200) break;
+            String d=time.length()>=6?time.substring(0,6):"";
+            if(!d.equals(day)){
+                day=d;
+                TextView dh=dayHeader(day);
+                rows.addView(dh);
+                dayHeaders.add(dh); dayNames.add(day);
+            }
+            rows.addView(historyRow(time,msg));
+        }
+        if(matched==0){
+            LinearLayout c=card();
+            c.addView(text(lines.length==0?"No sync activity yet."
+                :"No "+FILTERS[activityFilter].toLowerCase(Locale.US)+" in history.",
+                15,MUTED,false));
+            rows.addView(c);
+        }
+        if(matched>200){
+            TextView more=text("Showing latest 200 entries",12,MUTED,false);
+            more.setGravity(Gravity.CENTER); more.setPadding(0,dp(Ui.S2),0,0);
+            rows.addView(more);
+        }
+        listScroll.setOnScrollChangeListener((v,x,y,ox,oy)->{
+            View current=null,next=null; String currentDay="";
+            for(int i=0;i<dayHeaders.size();i++){
+                View hd=dayHeaders.get(i);
+                if(hd.getTop()<=y){ current=hd; currentDay=dayNames.get(i); }
+                else { next=hd; break; }
+            }
+            if(current==null){ pinned.setVisibility(View.GONE); return; }
+            pinned.setVisibility(View.VISIBLE);
+            if(!currentDay.equals(pinned.getTag())){
+                pinned.setTag(currentDay);
+                pinned.setText(currentDay.toUpperCase(Locale.US));
+            }
+            float push=next==null?0f:Math.min(0f,next.getTop()-y-pinned.getHeight());
+            pinned.setTranslationY(push);
+        });
+    }
+    boolean matchesFilter(String msg){
+        switch(activityFilter){
+            case 1: return msg.startsWith("Uploaded ");
+            case 2: return msg.startsWith("Downloaded ");
+            case 3: return msg.startsWith("ERROR ");
+            case 4: return msg.startsWith("Skipped")||msg.startsWith("Excluded");
+            default: return true;
+        }
+    }
+    TextView dayHeader(String day){
+        TextView dh=text(day.toUpperCase(Locale.US),12,TEAL,true);
+        dh.setLetterSpacing(0.12f);
+        dh.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S2));
+        return dh;
+    }
+    View summaryChip(String value,String label,int color){
+        LinearLayout chip=new LinearLayout(this); chip.setOrientation(LinearLayout.VERTICAL);
+        chip.setGravity(Gravity.CENTER);
+        chip.setBackground(Ui.glassDeep(this,16));
+        chip.setPadding(dp(Ui.S1),dp(Ui.S2),dp(Ui.S1),dp(Ui.S2));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(Ui.S8));
+        lp.setMargins(dp(Ui.S1),0,dp(Ui.S1),0); chip.setLayoutParams(lp);
+        TextView v=text(value,15,color,true); v.setGravity(Gravity.CENTER);
+        v.setSingleLine(true); v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView l=text(label,12,MUTED,false); l.setGravity(Gravity.CENTER);
+        l.setSingleLine(true); l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chip.addView(v); chip.addView(l);
+        return chip;
     }
     TextView statChip(String label,int color){
         TextView t=text(label,12,color,true); t.setGravity(Gravity.CENTER);
-        t.setBackground(round(CARD2,16)); t.setPadding(dp(4),dp(8),dp(4),dp(8));
+        t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setBackground(round(CARD2,16)); t.setPadding(dp(Ui.S1),dp(Ui.S2),dp(Ui.S1),dp(Ui.S2));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.setMargins(dp(3),0,dp(3),0); t.setLayoutParams(lp);
+        lp.setMargins(dp(Ui.S1),0,dp(Ui.S1),0); t.setLayoutParams(lp);
         return t;
     }
     View historyRow(String time,String msg){
-        String icon="ℹ",title=msg,sub=""; int color=MUTED;
-        String[][] kinds={
-            {"Uploaded ","⬆"},{"Downloaded ","⬇"},{"Skipped (already in cloud): ","✓"},
-            {"Skipped (pair is OFF): ","⏸"},{"ERROR ","⚠"},{"Deleted in device: ","🗑"},
-            {"Deleted in cloud: ","🗑"},{"Excluded by name/hidden rule: ","⊘"},
-            {"Sync started: ","⟳"},{"Sync finished: ","✓"},{"Pair done: ","✓"},
-            {"Sync stopped: ","⏸"},{"Scan: ","🔍"},{"Retry ","↻"}};
-        for(String[] k:kinds){
-            if(msg.startsWith(k[0])){
-                icon=k[1]; title=msg.substring(k[0].length()).trim();
-                if(k[0].startsWith("Uploaded")) color=TEAL;
-                else if(k[0].startsWith("Downloaded")) color=0xFF7DD3FC;
-                else if(k[0].startsWith("ERROR")) color=RED;
-                else if(k[0].startsWith("Deleted")) color=0xFFFBBF24;
-                else if(k[0].startsWith("Sync")||k[0].startsWith("Pair")) color=TEAL;
+        int icon=Ui.IconView.INFO; String title=msg,sub=""; int color=MUTED;
+        Object[][] kinds={
+            {"Uploaded ",Ui.IconView.UP,TEAL},
+            {"Downloaded ",Ui.IconView.DOWN,0xFF7DD3FC},
+            {"Skipped (already in cloud): ",Ui.IconView.CHECK,MUTED},
+            {"Skipped (pair is OFF): ",Ui.IconView.PAUSE,0xFFFBBF24},
+            {"Pair turned ON: ",Ui.IconView.CHECK,TEAL},
+            {"ERROR ",Ui.IconView.WARN,RED},
+            {"Deleted in device: ",Ui.IconView.TRASH,0xFFFBBF24},
+            {"Deleted in cloud: ",Ui.IconView.TRASH,0xFFFBBF24},
+            {"Excluded by name/hidden rule: ",Ui.IconView.BLOCK,MUTED},
+            {"Sync started: ",Ui.IconView.SYNC,TEAL},
+            {"Sync finished: ",Ui.IconView.CHECK,TEAL},
+            {"Pair done: ",Ui.IconView.CHECK,TEAL},
+            {"Sync stopped: ",Ui.IconView.PAUSE,0xFFFBBF24},
+            {"Scan: ",Ui.IconView.SCAN,TEAL},
+            {"Retry ",Ui.IconView.SYNC,MUTED}};
+        for(Object[] k:kinds){
+            if(msg.startsWith((String)k[0])){
+                icon=(Integer)k[1]; color=(Integer)k[2];
+                title=msg.substring(((String)k[0]).length()).trim();
                 break;
             }
         }
@@ -465,21 +774,36 @@ public class MainActivity extends Activity {
             title=title.substring(slash+1);
             if(title.isEmpty()) title=sub;
         }
+        // Uniform row height; fixed circular icon that can never be squeezed.
         LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.HORIZONTAL);
         c.setGravity(Gravity.CENTER_VERTICAL);
-        c.setBackground(round(CARD,16)); c.setPadding(dp(12),dp(10),dp(12),dp(10));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.setMargins(dp(14),dp(3),dp(14),dp(3)); c.setLayoutParams(lp);
-        TextView ic=text(icon,15,color,true); ic.setGravity(Gravity.CENTER);
-        ic.setBackground(round(CARD2,20)); ic.setPadding(dp(8),dp(6),dp(8),dp(6));
-        c.addView(ic);
+        c.setBackground(Ui.glass(this,16));
+        c.setPadding(dp(12),0,dp(12),0);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(Ui.S8));
+        lp.setMargins(dp(Ui.S3),dp(Ui.S1),dp(Ui.S3),dp(Ui.S1)); c.setLayoutParams(lp);
+        FrameLayout iconBox=new FrameLayout(this);
+        iconBox.setBackground(Ui.glassDeep(this,20));
+        Ui.IconView ic=new Ui.IconView(this,icon,color);
+        FrameLayout.LayoutParams iclp=new FrameLayout.LayoutParams(dp(20),dp(20));
+        iclp.gravity=Gravity.CENTER; iconBox.addView(ic,iclp);
+        c.addView(iconBox,new LinearLayout.LayoutParams(dp(Ui.S6),dp(Ui.S6)));
         LinearLayout mid=new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
-        mid.setPadding(dp(10),0,dp(6),0);
-        TextView tt=text(title,14,TEXT,true); tt.setMaxLines(2); mid.addView(tt);
-        if(!sub.isEmpty()){ TextView st2=text(sub,12,MUTED,false); st2.setMaxLines(1); mid.addView(st2); }
-        c.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
+        mid.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams midlp=new LinearLayout.LayoutParams(0,-2,1f);
+        midlp.leftMargin=dp(12); midlp.rightMargin=dp(Ui.S2);
+        TextView tt=text(title,15,TEXT,true);
+        tt.setSingleLine(true); tt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mid.addView(tt);
+        if(!sub.isEmpty()){
+            TextView st2=text(sub,12,MUTED,false);
+            st2.setSingleLine(true); st2.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            mid.addView(st2);
+        }
+        c.addView(mid,midlp);
         String clock=time.length()>7?time.substring(7):time;
-        c.addView(text(clock,11,MUTED,false));
+        TextView timeView=text(clock,12,MUTED,false);
+        timeView.setSingleLine(true);
+        c.addView(timeView);
         return c;
     }
 
@@ -489,14 +813,31 @@ public class MainActivity extends Activity {
         if(pairs.isEmpty()){
             LinearLayout c=card();
             c.addView(text("No folder pairs yet.",15,MUTED,false));
-            c.addView(text("Pair a folder in this device with a folder in cloud storage.",13,MUTED,false));
+            c.addView(text("Pair a folder in this device with a folder in cloud storage.",12,MUTED,false));
             content.addView(c);
         }
         for(Models.Pair p:pairs){
             Models.Account a=store.account(p.accountId);
             LinearLayout c=card();
-            LinearLayout top=row(text(p.name.isEmpty()?"Folder pair":p.name,17,TEXT,true));
+            LinearLayout top=new LinearLayout(this); top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            Ui.IconView folderIcon=new Ui.IconView(this,Ui.IconView.FOLDER_FILL,TEAL);
+            top.addView(folderIcon,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            LinearLayout names=new LinearLayout(this); names.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1f);
+            nlp.leftMargin=dp(12); nlp.rightMargin=dp(Ui.S2); names.setLayoutParams(nlp);
+            TextView pairName=text(p.name.isEmpty()?"Folder pair":p.name,20,TEXT,true);
+            pairName.setSingleLine(true);
+            pairName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            names.addView(pairName);
+            TextView pairSub=text(p.method+(p.instantUpload?" · instant on":" · instant off"),
+                12,MUTED,false);
+            pairSub.setSingleLine(true);
+            pairSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            names.addView(pairSub);
+            top.addView(names);
             Switch sw=new Switch(this); sw.setChecked(p.enabled); styleSwitch(sw);
+            sw.setContentDescription("Pair enabled");
             sw.setOnCheckedChangeListener((v,on)->{
                 List<Models.Pair> l=store.pairs();
                 for(Models.Pair x:l) if(x.id.equals(p.id)) x.enabled=on;
@@ -504,33 +845,62 @@ public class MainActivity extends Activity {
                 store.log(new SimpleDateFormat("dd MMM HH:mm:ss",Locale.US).format(new Date())
                     +"  "+(on?"Pair turned ON: ":"Skipped (pair is OFF): ")+p.name);
                 toast(on?"Pair on — will sync":"Pair OFF — uploads stopped");
-                content.postDelayed(()->{ if(tab.equals("Folders")) show("Folders"); },350);
+                pageDirty[1]=true; pageDirty[0]=true;
+                content.postDelayed(()->{ if(tab.equals("Folders")&&!subScreen) show("Folders"); },350);
             });
-            top.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
             top.addView(sw); c.addView(top);
-            c.addView(text("📱 "+(p.localName.isEmpty()?p.localUri:p.localName),13,MUTED,false));
-            c.addView(text("☁ "+(a==null?"(account missing)":a.provider)+"  "+p.remotePath,13,MUTED,false));
-            c.addView(text("Method: "+p.method+(p.instantUpload?"  •  instant upload":"")
-                +(p.enabled?"":"  •  ⏸ OFF — not syncing"),13,p.enabled?TEAL:RED,false));
-            LinearLayout btns=new LinearLayout(this); btns.setPadding(0,dp(8),0,0);
+            // Route: device folder -> cloud folder, drawn icons, one line.
+            LinearLayout route=new LinearLayout(this); route.setOrientation(LinearLayout.HORIZONTAL);
+            route.setGravity(Gravity.CENTER_VERTICAL);
+            route.setPadding(0,dp(Ui.S2),0,0);
+            Ui.IconView phone=new Ui.IconView(this,Ui.IconView.PHONE,MUTED);
+            route.addView(phone,new LinearLayout.LayoutParams(dp(20),dp(20)));
+            TextView local=text(p.localName.isEmpty()?p.localUri:p.localName,12,TEXT,true);
+            local.setSingleLine(true);
+            local.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            local.setPadding(dp(Ui.S1),0,0,0);
+            route.addView(local,new LinearLayout.LayoutParams(0,-2,1f));
+            TextView arrow=text("→",15,TEAL,true); arrow.setPadding(dp(Ui.S2),0,dp(Ui.S2),0);
+            route.addView(arrow);
+            Ui.IconView cloud=new Ui.IconView(this,Ui.IconView.CLOUD,MUTED);
+            route.addView(cloud,new LinearLayout.LayoutParams(dp(20),dp(20)));
+            TextView remote=text((a==null?"(account missing)":a.provider)+"  "+p.remotePath,
+                12,MUTED,false);
+            remote.setSingleLine(true);
+            remote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            remote.setPadding(dp(Ui.S1),0,0,0);
+            route.addView(remote,new LinearLayout.LayoutParams(0,-2,1.4f));
+            c.addView(route);
+            TextView state=text(p.enabled?"Syncing on":"OFF — not syncing",12,
+                p.enabled?TEAL:RED,false);
+            state.setPadding(0,dp(Ui.S1),0,0); c.addView(state);
+            LinearLayout btns=new LinearLayout(this); btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.setPadding(0,dp(Ui.S3),0,0);
             Button edit=button("Edit",false); edit.setOnClickListener(v->pairForm(p));
-            Button del=button("Delete",false);
+            Button scan=button("Scan",false); scan.setOnClickListener(v->scanPairDialog(p));
+            Button del=button("Delete",false); del.setTextColor(RED);
             del.setOnClickListener(v->confirmDialog("Delete folder pair?",
                 "Files are not deleted, only this pairing.","Delete",()->{
                     List<Models.Pair> l=store.pairs(); l.removeIf(x->x.id.equals(p.id));
                     store.savePairs(l); show("Folders");
                 }));
-            Button scan=button("🔍 Scan",false); scan.setOnClickListener(v->scanPairDialog(p));
-            btns.addView(edit); btns.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
-            btns.addView(scan); btns.addView(new Space(this),new LinearLayout.LayoutParams(dp(10),1));
-            btns.addView(del); c.addView(btns);
+            Button[] pairBtns={edit,scan,del};
+            for(int i=0;i<pairBtns.length;i++){
+                LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(0,-2,1f);
+                if(i>0) blp.leftMargin=dp(Ui.S2);
+                pairBtns[i].setLayoutParams(blp);
+                pairBtns[i].setSingleLine(true);
+                btns.addView(pairBtns[i]);
+            }
+            c.addView(btns);
             content.addView(c);
         }
-        LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.END);
-        r.setPadding(dp(14),dp(8),dp(14),dp(18));
-        Button add=button("＋  Add folder pair",true);
+        LinearLayout r=new LinearLayout(this);
+        r.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S4));
+        Button add=button("+  Add folder pair",true);
         add.setOnClickListener(v->pairForm(null));
-        r.addView(add); content.addView(r);
+        r.addView(add,new LinearLayout.LayoutParams(-1,-2));
+        content.addView(r);
     }
 
     void pairForm(Models.Pair existing){
@@ -539,7 +909,7 @@ public class MainActivity extends Activity {
             toast("Add a cloud account first");
             providerPicker(); return;
         }
-        tab="Folders"; buildNav(); content.removeAllViews();
+        enterSub("Folders");
         draftPair=existing==null?new Models.Pair():existing;
         header("Folder pair",existing==null?"New pair":"Edit pair");
         LinearLayout c=card();
@@ -597,7 +967,7 @@ public class MainActivity extends Activity {
         c.addView(en);
         content.addView(c);
 
-        Button scanBtn=button("🔍  Scan / preview — see what's already in cloud",true);
+        Button scanBtn=button("Scan / preview — see what's already in cloud",true);
         LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,-2);
         slp.setMargins(dp(14),dp(6),dp(14),dp(2)); scanBtn.setLayoutParams(slp);
         scanBtn.setOnClickListener(v->{
@@ -651,7 +1021,7 @@ public class MainActivity extends Activity {
         TextView m=text("Checking local folder and cloud — what's already there will be skipped.",
             14,MUTED,false);
         m.setGravity(Gravity.CENTER); m.setPadding(0,dp(12),0,0); body.addView(m);
-        Dialog dlg=themedDialog("🔍  Scanning…",body,new String[]{"Cancel"},
+        Dialog dlg=themedDialog("Scanning…",body,new String[]{"Cancel"},
             new boolean[]{false},new Runnable[]{null});
         dlg.show();
         new Thread(()->{
@@ -678,17 +1048,17 @@ public class MainActivity extends Activity {
         body.addView(text((p.localName.isEmpty()?"Local folder":p.localName)+"  ⇄  "+p.remotePath
             +"   •   "+p.method,12,MUTED,false));
         LinearLayout r1=new LinearLayout(this); r1.setOrientation(LinearLayout.HORIZONTAL);
-        r1.addView(statCard("☁ IN CLOUD",String.valueOf(plan.remoteFiles),"files",TEXT));
-        r1.addView(statCard("✓ WILL SKIP",String.valueOf(plan.skipped),fmtBytes(plan.skippedBytes),MUTED));
+        r1.addView(statCard("IN CLOUD",String.valueOf(plan.remoteFiles),"files",TEXT));
+        r1.addView(statCard("WILL SKIP",String.valueOf(plan.skipped),fmtBytes(plan.skippedBytes),MUTED));
         body.addView(r1);
         LinearLayout r2=new LinearLayout(this); r2.setOrientation(LinearLayout.HORIZONTAL);
-        r2.addView(statCard("⬆ TO UPLOAD",String.valueOf(plan.upload),fmtBytes(plan.uploadBytes),TEAL));
-        r2.addView(statCard("⬇ TO DOWNLOAD",String.valueOf(plan.download),fmtBytes(plan.downloadBytes),0xFF7DD3FC));
+        r2.addView(statCard("↑ TO UPLOAD",String.valueOf(plan.upload),fmtBytes(plan.uploadBytes),TEAL));
+        r2.addView(statCard("↓ TO DOWNLOAD",String.valueOf(plan.download),fmtBytes(plan.downloadBytes),0xFF7DD3FC));
         body.addView(r2);
         LinearLayout r3=new LinearLayout(this); r3.setOrientation(LinearLayout.HORIZONTAL);
-        r3.addView(statCard("🗑 TO DELETE",String.valueOf(plan.deleteLocal+plan.deleteRemote),
+        r3.addView(statCard("TO DELETE",String.valueOf(plan.deleteLocal+plan.deleteRemote),
             "device "+plan.deleteLocal+" • cloud "+plan.deleteRemote,0xFFFBBF24));
-        r3.addView(statCard("📱 LOCAL FILES",String.valueOf(plan.localFiles),fmtBytes(plan.localBytes),TEXT));
+        r3.addView(statCard("LOCAL FILES",String.valueOf(plan.localFiles),fmtBytes(plan.localBytes),TEXT));
         body.addView(r3);
         if(plan.excluded>0) body.addView(text("Excluded by rules/size: "+plan.excluded+" files",12,MUTED,false));
         if(!plan.remoteFolders.isEmpty()){
@@ -700,16 +1070,16 @@ public class MainActivity extends Activity {
                 if(i%3==0){ rowL=new LinearLayout(this); rowL.setOrientation(LinearLayout.HORIZONTAL); chips.addView(rowL); }
                 String f=plan.remoteFolders.get(i);
                 if(f.length()>18) f=f.substring(0,17)+"…";
-                rowL.addView(statChip("📁 "+f,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
+                rowL.addView(statChip(f,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
             }
             if(plan.remoteFolders.size()>n)
                 chips.addView(text("… +"+(plan.remoteFolders.size()-n)+" more folders",11,MUTED,false));
             body.addView(chips);
         }
-        addSample(body,"⬆ Will upload",plan.uploadList,TEAL);
-        addSample(body,"⬇ Will download",plan.downloadList,0xFF7DD3FC);
+        addSample(body,"↑ Will upload",plan.uploadList,TEAL);
+        addSample(body,"↓ Will download",plan.downloadList,0xFF7DD3FC);
         addSample(body,"✓ Already there (skip)",plan.skippedList,MUTED);
-        addSample(body,"🗑 Will delete",plan.deleteList,0xFFFBBF24);
+        addSample(body,"Will delete",plan.deleteList,0xFFFBBF24);
         ScrollView sv=new ScrollView(this); sv.addView(body);
         sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
             (int)(getResources().getDisplayMetrics().heightPixels*0.55)));
@@ -780,9 +1150,9 @@ public class MainActivity extends Activity {
                     dlg.dismiss();
                     List<String> items=new ArrayList<>();
                     items.add("✓  Use this folder: "+current);
-                    items.add("＋  Create new folder here");
-                    if(!current.equals("/")) items.add("⬆  .. (parent)");
-                    for(String f:folders) items.add("📁  "+f);
+                    items.add("+  Create new folder here");
+                    if(!current.equals("/")) items.add(".. (parent folder)");
+                    for(String f:folders) items.add(f);
                     LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
                     ScrollView sv=new ScrollView(this); sv.addView(list);
                     sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
@@ -839,16 +1209,22 @@ public class MainActivity extends Activity {
         List<Models.Account> accounts=store.accounts();
         if(accounts.isEmpty()) c.addView(text("No accounts yet.",14,MUTED,false));
         for(Models.Account a:accounts){
-            LinearLayout r=row(text(a.provider+"\n"+a.label(),15,TEXT,false));
+            LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
+            TextView prov=text(a.provider,15,TEXT,true);
+            prov.setSingleLine(true); prov.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView lbl=text(a.label(),12,MUTED,false);
+            lbl.setSingleLine(true); lbl.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            who.addView(prov); who.addView(lbl);
+            LinearLayout r=row(who);
             Button test=button("Test",false);
             test.setOnClickListener(v->testAccount(a));
             Button edit=button("Edit",false);
             edit.setOnClickListener(v->accountForm(a.provider,a));
-            r.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
+            who.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
             r.addView(test); r.addView(edit);
             c.addView(r);
         }
-        Button add=button("＋  Add account",true);
+        Button add=button("+  Add account",true);
         add.setOnClickListener(v->providerPicker());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.setMargins(0,dp(10),0,0); add.setLayoutParams(lp); c.addView(add);
@@ -892,7 +1268,9 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.1.0 — original lightweight clone of the Autosync concept.\n"
+        addRow(about,"Version","1.1.1");
+        addRow(about,"Website","autosync.lightsout.in");
+        about.addView(text("Lights Autosync 1.1.1 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
             +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
@@ -915,14 +1293,15 @@ public class MainActivity extends Activity {
                 st.put("accountInfo_"+a.id,info);
                 if(q!=null) st.put("quota_"+a.id,q[0]+":"+q[1]);
                 store.saveStatus(st);
-                runOnUiThread(()->{ toast("Connected: "+info); show("More"); });
+                runOnUiThread(()->{ toast("Connected: "+info); pageDirty[0]=true;
+                    if(tab.equals("More")) show("More"); else pageDirty[3]=true; });
             }catch(Exception e){
                 runOnUiThread(()->toast("Failed: "+e.getMessage()));
             } finally { if(r!=null) r.close(); }
         }).start();
     }
     void providerPicker(){
-        tab="More"; buildNav(); content.removeAllViews();
+        enterSub("More");
         header("Add account","Choose storage service");
         LinearLayout c=card();
         for(String p:Models.PROVIDERS){
@@ -937,7 +1316,7 @@ public class MainActivity extends Activity {
     }
 
     void accountForm(String provider,Models.Account existing){
-        tab="More"; buildNav(); content.removeAllViews();
+        enterSub("More");
         draftAccount=existing==null?new Models.Account():existing;
         draftAccount.provider=provider;
         if(provider.equals("Google Drive")){ driveAccountForm(existing); return; }
@@ -1085,7 +1464,10 @@ public class MainActivity extends Activity {
     void driveAccountForm(Models.Account existing){
         header("Google Drive account",existing==null?"Connect":"Edit");
         LinearLayout c=card();
-        TextView icon=text("☁",40,TEAL,true); icon.setGravity(Gravity.CENTER); c.addView(icon);
+        Ui.IconView icon=new Ui.IconView(this,Ui.IconView.CLOUD,TEAL);
+        LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(dp(Ui.S8),dp(Ui.S8));
+        ilp.gravity=Gravity.CENTER_HORIZONTAL; ilp.bottomMargin=dp(Ui.S2);
+        icon.setLayoutParams(ilp); c.addView(icon);
         TextView info=text("Connect your Google Drive account directly. Choose the account "
             +"on this device and allow access — full Drive sync, nothing else to set up.",14,TEXT,false);
         info.setGravity(Gravity.CENTER); c.addView(info);
