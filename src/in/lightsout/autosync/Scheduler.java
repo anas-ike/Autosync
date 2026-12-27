@@ -12,6 +12,11 @@ import android.os.Build;
 
 public class Scheduler {
     public static final int JOB_ID=1001, JOB_INSTANT=1002;
+    // One tap = one run (v1.1.3): manual starts are debounced and refused
+    // while a sync is already running, so a re-delivered tap / permission
+    // dialog / UI rebuild can never queue a second sync behind the first.
+    private static long lastManualStartMs=0;
+    static final long MANUAL_DEBOUNCE_MS=2500, INSTANT_COOLDOWN_MS=60_000;
     public static void apply(Context ctx){
         Store store=new Store(ctx);
         Models.Settings s=store.settings();
@@ -28,6 +33,11 @@ public class Scheduler {
     }
     /** Instant upload: one-off expedited job when a pair asks for it. */
     public static void instant(Context ctx){
+        // Never chain an instant sync onto a running or just-finished sync:
+        // our own snapshot/history writes must not re-trigger uploading.
+        if(SyncService.isRunning()||SyncEngine.isSyncing()) return;
+        long lastEnd=new Store(ctx).status().optLong("lastEnd");
+        if(lastEnd>0&&System.currentTimeMillis()-lastEnd<INSTANT_COOLDOWN_MS) return;
         boolean any=false;
         for(Models.Pair p:new Store(ctx).pairs()) if(p.enabled&&p.instantUpload) any=true;
         if(!any) return;
@@ -55,11 +65,17 @@ public class Scheduler {
         }
         return true;
     }
-    public static void startSync(Context ctx){ startSync(ctx,null,false); }
-    public static void startSync(Context ctx,String pairId,boolean forceReupload){
+    public static boolean startSync(Context ctx){ return startSync(ctx,null,false); }
+    public static synchronized boolean startSync(Context ctx,String pairId,boolean forceReupload){
+        long now=System.currentTimeMillis();
+        if(SyncService.isRunning()||SyncEngine.isSyncing()) return false;
+        if(now-lastManualStartMs<MANUAL_DEBOUNCE_MS) return false;
+        lastManualStartMs=now;
         Intent i=new Intent(ctx,SyncService.class);
         if(pairId!=null) i.putExtra("pairId",pairId);
         i.putExtra("forceReupload",forceReupload);
+        i.putExtra("source","manual");
         if(Build.VERSION.SDK_INT>=26) ctx.startForegroundService(i); else ctx.startService(i);
+        return true;
     }
 }

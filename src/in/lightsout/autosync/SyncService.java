@@ -7,12 +7,12 @@ import android.os.Build;
 import android.os.IBinder;
 
 public class SyncService extends Service {
-    private static volatile boolean running=false;
-    public static boolean isRunning(){ return running; }
+    private static final java.util.concurrent.atomic.AtomicBoolean RUNNING=
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    public static boolean isRunning(){ return RUNNING.get(); }
     public IBinder onBind(Intent i){ return null; }
     public int onStartCommand(Intent intent,int flags,int startId){
-        if(running){ return START_NOT_STICKY; }
-        running=true;
+        if(!RUNNING.compareAndSet(false,true)){ stopSelf(startId); return START_NOT_STICKY; }
         NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
         if(Build.VERSION.SDK_INT>=26){
             nm.createNotificationChannel(new NotificationChannel("sync","Sync",NotificationManager.IMPORTANCE_LOW));
@@ -23,7 +23,7 @@ public class SyncService extends Service {
             if(Build.VERSION.SDK_INT>=34)
                 startForeground(1,b.build(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(1,b.build());
-        }catch(Exception e){ running=false; stopSelf(); return START_NOT_STICKY; }
+        }catch(Exception e){ RUNNING.set(false); stopSelf(startId); return START_NOT_STICKY; }
         new Thread(()->{
             String result;
             try{
@@ -53,17 +53,19 @@ public class SyncService extends Service {
                 });
                 String pairId=intent==null?null:intent.getStringExtra("pairId");
                 boolean force=intent!=null&&intent.getBooleanExtra("forceReupload",false);
-                SyncEngine.Result r=pairId==null?engine.syncAll(false):engine.syncSingle(pairId,force);
+                String source=intent==null?"manual":intent.getStringExtra("source");
+                SyncEngine.Result r=pairId==null?engine.syncAll(source==null?"manual":source)
+                    :engine.syncSingle(pairId,force,source==null?"manual":source);
                 result=r.summary();
             }catch(Exception e){ result="Sync failed: "+e.getMessage(); }
-            running=false;
+            RUNNING.set(false);
             Store store=new Store(this);
             if(store.settings().notify){
                 try{ nm.notify(2,builder("done","Lights Autosync",result,false).build()); }
                 catch(Exception ignored){}
             }
             sendBroadcast(new Intent("in.lightsout.autosync.SYNC_DONE").setPackage(getPackageName()));
-            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf();
+            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId);
         }).start();
         return START_NOT_STICKY;
     }

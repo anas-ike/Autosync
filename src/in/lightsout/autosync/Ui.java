@@ -106,8 +106,11 @@ final class Ui {
 
     /** Count-up for the hero's one key number. */
     static void countUp(TextView t,long target,String suffix){
+        Object prev=t.getTag();
+        if(prev instanceof ValueAnimator) ((ValueAnimator)prev).cancel();
         if(target<=0){ t.setText("0"+suffix); return; }
         ValueAnimator a=ValueAnimator.ofFloat(0f,1f);
+        t.setTag(a);
         a.setDuration(700); a.setInterpolator(new DecelerateInterpolator());
         a.addUpdateListener(an->{
             float f=(Float)an.getAnimatedValue();

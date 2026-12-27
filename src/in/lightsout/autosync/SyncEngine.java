@@ -98,21 +98,29 @@ public class SyncEngine {
         store.log(new SimpleDateFormat("dd MMM HH:mm:ss",Locale.US).format(new Date())+"  "+m);
     }
 
-    public Result syncAll(boolean manual) throws Exception {
+    public Result syncAll(String source) throws Exception {
         if(!SYNCING.compareAndSet(false,true)){
-            log("Sync already running — duplicate trigger skipped");
+            log("Sync trigger: "+source+" skipped (sync already running)");
             say("Sync already running");
             return new Result();
         }
-        try{ return syncAllLocked(manual); }
+        try{ return syncAllLocked(source); }
         finally{ SYNCING.set(false); }
     }
+    /** Clear stale progress so a new run never shows the last run's 6/6 100%. */
+    private static void resetProgress(JSONObject status) throws Exception {
+        status.put("progDoneFiles",0); status.put("progTotalFiles",0);
+        status.put("progDoneBytes",0); status.put("progTotalBytes",0);
+        status.put("progCurrent",""); status.put("progSkipped",0);
+        status.put("progSpeedBps",0); status.put("progEtaSec",-1); status.put("progActive",0);
+    }
     /** Manual sync of one pair (from Scan preview). Refuses disabled pairs. */
-    public Result syncSingle(String pairId,boolean forceReupload) throws Exception {
+    public Result syncSingle(String pairId,boolean forceReupload,String source) throws Exception {
         if(!SYNCING.compareAndSet(false,true)){
-            log("Sync already running — duplicate trigger skipped"); say("Sync already running");
+            log("Sync trigger: "+source+" skipped (sync already running)"); say("Sync already running");
             return new Result();
         }
+        log("Sync trigger: "+source);
         try{
             Models.Pair target=null;
             for(Models.Pair p:store.pairs()) if(p.id.equals(pairId)) target=p;
@@ -120,7 +128,8 @@ public class SyncEngine {
             if(!target.enabled){ log("Skipped (pair is OFF): "+target.name); say("Pair is off — sync skipped"); return new Result(); }
             long start=System.currentTimeMillis();
             JSONObject status=store.status();
-            status.put("lastStart",start); status.put("state","Syncing"); store.saveStatus(status);
+            status.put("lastStart",start); status.put("state","Syncing");
+            resetProgress(status); store.saveStatus(status);
             Result r=syncPair(target,forceReupload);
             long end=System.currentTimeMillis();
             status=store.status();
@@ -141,12 +150,14 @@ public class SyncEngine {
         for(Models.Pair p:store.pairs()) if(p.id.equals(pairId)) return p.enabled;
         return false;
     }
-    private Result syncAllLocked(boolean manual) throws Exception {
+    private Result syncAllLocked(String source) throws Exception {
+        log("Sync trigger: "+source);
         List<Models.Pair> pairs=store.pairs();
         Result total=new Result(); int enabled=0;
         long start=System.currentTimeMillis();
         JSONObject status=store.status();
-        status.put("lastStart",start); status.put("state","Syncing"); store.saveStatus(status);
+        status.put("lastStart",start); status.put("state","Syncing");
+        resetProgress(status); store.saveStatus(status);
         StringBuilder errors=new StringBuilder();
         for(Models.Pair p:pairs){
             if(!p.enabled){ log("Skipped (pair is OFF): "+p.name); continue; } enabled++;
@@ -179,6 +190,10 @@ public class SyncEngine {
 
     private boolean included(Models.Pair p,String rel,boolean dir,Models.Settings s,Result r){
         String name=Remote.name(rel);
+        // Android temp files for recordings/downloads still in progress
+        // (.pending-...): not finished yet, so never sync or error on them.
+        // The finished file appears under its real name and syncs then.
+        if(name.startsWith(".pending-")||name.equals(".pending")) return false;
         if(p.excludeHidden&&name.startsWith(".")){ excluded(rel,s,r); return false; }
         if(p.excludeSubfolders&&rel.indexOf('/',1)>=0){ excluded(rel,s,r); return false; }
         if(p.selectByName){

@@ -44,6 +44,24 @@ public class MainActivity extends Activity {
     private Models.Pair draftPair; private Models.Account draftAccount;
     private EditText remotePathField; private TextView localFolderView, driveStatusView;
     private BroadcastReceiver syncDone;
+    // v1.1.3 sync-loop guards: one tap = one run, single refresh chain,
+    // monotonic hero %, count-up only when the finished total changes.
+    private long lastSyncTapMs=0, heroSyncStart=0, lastCountedEnd=-1;
+    private int heroPctShown=-1;
+    private boolean suppressEnter=false, refreshScheduled=false;
+    private final Runnable overviewRefresh=()->{
+        refreshScheduled=false;
+        if(tab.equals("Overview")&&!subScreen&&SyncService.isRunning()) buildPage(0,true);
+    };
+    void scheduleOverviewRefresh(){
+        if(refreshScheduled||root==null) return;
+        refreshScheduled=true;
+        root.postDelayed(overviewRefresh,1000);
+    }
+    void cancelOverviewRefresh(){
+        refreshScheduled=false;
+        if(root!=null) root.removeCallbacks(overviewRefresh);
+    }
     private static final int REQ_TREE=10, REQ_KEY=11, REQ_NOTIF=12, REQ_DRIVE=13;
     static final int REQ_GOOGLE_CONSENT=14;
 
@@ -74,7 +92,7 @@ public class MainActivity extends Activity {
                 tabIndex=index; tab=TABS[index]; subScreen=false;
                 content=pageContent[index];
                 updateNav(index);
-                if(index==0&&SyncService.isRunning()) buildPage(0);
+                if(index==0&&SyncService.isRunning()) buildPage(0,true);
             }
         });
         for(int i=0;i<TABS.length;i++){
@@ -101,16 +119,37 @@ public class MainActivity extends Activity {
         handleOAuth(getIntent());
         syncDone=new BroadcastReceiver(){
             public void onReceive(Context c,Intent i){
+                cancelOverviewRefresh();
+                heroPctShown=-1;
                 for(int j=0;j<TABS.length;j++) if(j!=tabIndex) pageDirty[j]=true;
-                if(!subScreen) buildPage(tabIndex);
+                if(!subScreen) buildPage(tabIndex,true);
             }
         };
         IntentFilter f=new IntentFilter("in.lightsout.autosync.SYNC_DONE");
         if(Build.VERSION.SDK_INT>=33) registerReceiver(syncDone,f,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(syncDone,f);
         Scheduler.apply(this);
+        maybeRequestNotificationsOnce();
     }
-    protected void onDestroy(){ try{ unregisterReceiver(syncDone); }catch(Exception ignored){} super.onDestroy(); }
+    /** Ask for notification permission once, at launch — never mid-sync,
+        and never again if denied (v1.1.3). */
+    void maybeRequestNotificationsOnce(){
+        if(Build.VERSION.SDK_INT<33) return;
+        if(checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                ==android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        if(!store.get("notifAsked").isEmpty()) return;
+        store.put("notifAsked","1");
+        root.postDelayed(()->{
+            try{ requestPermissions(
+                new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQ_NOTIF);
+            }catch(Exception ignored){}
+        },800);
+    }
+    protected void onDestroy(){
+        cancelOverviewRefresh();
+        try{ unregisterReceiver(syncDone); }catch(Exception ignored){}
+        super.onDestroy();
+    }
     protected void onNewIntent(Intent i){ super.onNewIntent(i); setIntent(i); handleOAuth(i); }
 
     int dp(int v){ return Ui.dp(this,v); } // every size snaps to the 8pt grid
@@ -133,7 +172,7 @@ public class MainActivity extends Activity {
         c.setElevation(dp(4));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.setMargins(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2)); c.setLayoutParams(lp);
-        Ui.enter(c,enterIndex++);
+        if(!suppressEnter) Ui.enter(c,enterIndex++);
         return c;
     }
     Button button(String label,boolean primary){
@@ -341,16 +380,22 @@ public class MainActivity extends Activity {
         for(int i=0;i<TABS.length;i++) if(TABS[i].equals(t)) return i;
         return 0;
     }
-    void buildPage(int index){
+    void buildPage(int index){ buildPage(index,false); }
+    /** quiet=true for progress refreshes: no entrance animations, so text
+        never ghosts/overlaps while sync numbers update (v1.1.3). */
+    void buildPage(int index,boolean quiet){
         LinearLayout saved=content;
         content=pageContent[index]; enterIndex=0;
+        for(int i=0;i<content.getChildCount();i++) content.getChildAt(i).animate().cancel();
         content.removeAllViews();
+        boolean prevSuppress=suppressEnter; suppressEnter=quiet;
         switch(index){
             case 1: activityScreen(); break;
             case 2: foldersScreen(); break;
             case 3: moreScreen(); break;
             default: overviewScreen();
         }
+        suppressEnter=prevSuppress;
         pageDirty[index]=false;
         content=pageContent[tabIndex];
         if(saved!=null&&subScreen) content=saved;
@@ -422,22 +467,31 @@ public class MainActivity extends Activity {
         TextView big=text("0",40,TEXT,true); big.setLetterSpacing(-0.02f);
         hero.addView(big);
         if(running){
+            // Direct, monotonic % (v1.1.3): count-up restarting from 0 on
+            // every 1s rebuild made 6/6 show as 3%→8%→11% in the video.
+            long ls=st.optLong("lastStart");
+            if(ls!=heroSyncStart){ heroSyncStart=ls; heroPctShown=0; }
             int tf=Math.max(1,st.optInt("progTotalFiles"));
-            int pct=Math.min(100,st.optInt("progDoneFiles")*100/tf);
-            Ui.countUp(big,pct,"%");
+            int pct=st.optInt("progTotalFiles")<=0?0
+                :Math.min(100,st.optInt("progDoneFiles")*100/tf);
+            heroPctShown=Math.max(heroPctShown,pct);
+            big.setText(heroPctShown+"%");
             long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
             hero.addView(text(st.optInt("progDoneFiles")+" / "+st.optInt("progTotalFiles")+" files"
                 +(spd>1024?"  •  "+fmtBytes(spd)+"/s":"")
                 +(eta>0?"  •  ETA "+fmtDuration(eta):""),12,MUTED,false));
         } else {
             long total=(long)st.optInt("uploaded")+st.optInt("downloaded")+st.optInt("skipped");
-            Ui.countUp(big,total,"");
+            if(st.optLong("lastEnd")!=lastCountedEnd){
+                lastCountedEnd=st.optLong("lastEnd");
+                Ui.countUp(big,total,"");
+            } else big.setText(String.format(Locale.US,"%,d",total));
             hero.addView(text("last sync  •  "+fmtTime(st.optLong("lastEnd"))
                 +"  •  "+enabled+" pair"+(enabled==1?"":"s")+" on",12,MUTED,false));
         }
         Button heroSync=button(running?"Syncing…":"Sync now",true);
         heroSync.setEnabled(!running);
-        heroSync.setOnClickListener(v->startSync());
+        heroSync.setOnClickListener(v->{ v.setEnabled(false); startSync(); });
         LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);
         hlp.setMargins(0,dp(Ui.S3),0,0); heroSync.setLayoutParams(hlp);
         hero.addView(heroSync);
@@ -475,7 +529,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(Ui.S2));
             blp.setMargins(0,dp(8),0,dp(4)); bar.setLayoutParams(blp); pc.addView(bar);
             content.addView(pc);
-            content.postDelayed(()->{ if(tab.equals("Overview")&&SyncService.isRunning()) show("Overview"); },1000);
+            scheduleOverviewRefresh();
         }
 
         if(enabled==0){
@@ -577,13 +631,13 @@ public class MainActivity extends Activity {
         Ui.pressable(sw);
     }
     void startSync(){
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                !=android.content.pm.PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQ_NOTIF);
-        }
-        Scheduler.startSync(this);
+        long now=System.currentTimeMillis();
+        if(SyncService.isRunning()||now-lastSyncTapMs<2500) return; // one tap = one run
+        lastSyncTapMs=now;
+        if(!Scheduler.startSync(this)) return; // already running/debounced: no toast, no queue
+        heroPctShown=0; heroSyncStart=0;
         toast("Sync started");
-        content.postDelayed(()->{ if(tab.equals("Overview")&&!subScreen) show("Overview");
+        root.postDelayed(()->{ if(tab.equals("Overview")&&!subScreen) buildPage(0,true);
             else pageDirty[0]=true; },600);
     }
 
@@ -930,7 +984,108 @@ public class MainActivity extends Activity {
         TextView timeView=text(clock,12,MUTED,false);
         timeView.setSingleLine(true);
         c.addView(timeView);
+        if(msg.startsWith("ERROR ")){
+            TextView chev=text("›",20,RED,true);
+            chev.setPadding(dp(Ui.S2),0,0,0);
+            c.addView(chev);
+            c.setContentDescription("Sync error. Tap to see what happened and what to do.");
+            Ui.pressable(c);
+            final String fTime=time, fMsg=msg;
+            c.setOnClickListener(v->errorDialog(fTime,fMsg));
+        }
         return c;
+    }
+
+    /** Plain-language error details (v1.1.3): what happened, what to do
+        next, file + time, technical detail small below. Never raw HTML. */
+    void errorDialog(String time,String msg){
+        String raw=msg.startsWith("ERROR ")?msg.substring(6).trim():msg;
+        String path="", detail=raw;
+        int colon=raw.indexOf(": ");
+        if(colon>0){ path=raw.substring(0,colon).trim(); detail=raw.substring(colon+2).trim(); }
+        String hay=(path+" "+detail).toLowerCase(Locale.US);
+        String title, explain, next;
+        boolean retry=true;
+        if(hay.contains(".pending-")||hay.contains("pending")){
+            title="File was still being recorded";
+            explain="This was a temporary file Android creates while a screen recording "
+                +"or download is still in progress. It was not finished yet, so it was "
+                +"skipped safely — nothing is lost.";
+            next="Finish the recording, then sync again. The finished file will upload "
+                +"under its real name. Temporary .pending files are now ignored automatically.";
+        } else if(hay.contains("quota")||hay.contains("storage full")
+                ||hay.contains("insufficient storage")||hay.contains("507")){
+            title="Cloud storage is full";
+            explain="Your cloud storage has no free space left, so this file could not be uploaded.";
+            next="Free up space in your cloud storage (or upgrade the plan), then tap Retry sync.";
+        } else if(hay.contains("unknownhost")||hay.contains("no internet")
+                ||hay.contains("network")||hay.contains("timed out")||hay.contains("timeout")
+                ||hay.contains("failed to connect")||hay.contains("unreachable")
+                ||hay.contains("connection reset")||hay.contains("eofexception")){
+            title="No internet connection";
+            explain="The connection dropped or was not available while syncing this file.";
+            next="Check your Wi-Fi or mobile data, then tap Retry sync.";
+        } else if(hay.contains("401")||hay.contains("unauthorized")
+                ||hay.contains("invalid_grant")||hay.contains("token")&&hay.contains("expir")){
+            title="Sign-in expired";
+            explain="Your cloud account sign-in is no longer valid, so the app could not access it.";
+            next="Go to More, tap the account and connect it again, then tap Retry sync.";
+        } else if(hay.contains("403")||hay.contains("permission")||hay.contains("forbidden")
+                ||hay.contains("access denied")){
+            title="Permission denied";
+            explain="The cloud storage refused access to this file or folder.";
+            next="Check the account is connected in More and the folder still exists, then tap Retry sync.";
+        } else if(hay.contains("404")||hay.contains("not found")
+                ||hay.contains("no such file")||hay.contains("deleted")){
+            title="File not found";
+            explain="This file was moved or deleted before it could sync, so it was skipped.";
+            next="If you still need it, put it back in the synced folder and tap Retry sync.";
+        } else if(hay.contains("429")||hay.contains("rate limit")||hay.contains("too many")){
+            title="Cloud asked us to slow down";
+            explain="Too many requests were sent in a short time, so the cloud paused this file.";
+            next="Wait a few minutes, then tap Retry sync. Lowering Parallel transfers in More → Settings also helps.";
+        } else if(hay.contains("500")||hay.contains("502")||hay.contains("503")
+                ||hay.contains("server error")||hay.contains("internal error")){
+            title="Cloud server problem";
+            explain="The cloud service had a temporary problem. This is not caused by your phone or files.";
+            next="Wait a little while, then tap Retry sync.";
+        } else if(hay.contains("locked")||hay.contains("busy")||hay.contains("in use")
+                ||hay.contains("changed")&&hay.contains("size")){
+            title="File was in use";
+            explain="Another app was still writing to this file while it was syncing.";
+            next="Close the app using it, then tap Retry sync.";
+        } else {
+            title="This file could not sync";
+            explain="Something went wrong while syncing this file. Your other files are unaffected.";
+            next="Tap Retry sync. If it keeps happening, check the account in More and your internet connection.";
+        }
+        String clean=detail.replaceAll("(?s)<[^>]+>"," ")
+            .replaceAll("\\s+"," ").trim();
+        if(clean.length()>240) clean=clean.substring(0,240)+"…";
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(text(explain,15,TEXT,false));
+        TextView nextView=text("What to do: "+next,15,TEAL,false);
+        nextView.setPadding(0,dp(Ui.S3),0,0); body.addView(nextView);
+        if(!path.isEmpty()){
+            TextView pv=text("File: "+path,12,MUTED,false);
+            pv.setPadding(0,dp(Ui.S3),0,0); body.addView(pv);
+        }
+        if(time!=null&&!time.isEmpty()){
+            TextView tv=text("When: "+time,12,MUTED,false);
+            tv.setPadding(0,dp(Ui.S1),0,0); body.addView(tv);
+        }
+        if(!clean.isEmpty()&&!clean.equals(path)){
+            TextView dv=text("Technical detail: "+clean,12,MUTED,false);
+            dv.setPadding(0,dp(Ui.S2),0,0); body.addView(dv);
+        }
+        if(retry){
+            themedDialog(title,body,new String[]{"OK","Retry sync"},
+                new boolean[]{false,true},
+                new Runnable[]{null,()->{ lastSyncTapMs=0; startSync(); show("Overview"); }}).show();
+        } else {
+            themedDialog(title,body,new String[]{"OK"},new boolean[]{true},
+                new Runnable[]{null}).show();
+        }
     }
 
     void foldersScreen(){
@@ -1247,11 +1402,11 @@ public class MainActivity extends Activity {
         launchPairSync(p,force);
     }
     void launchPairSync(Models.Pair p,boolean force){
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                !=android.content.pm.PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQ_NOTIF);
-        }
-        Scheduler.startSync(this,p.id,force);
+        long now=System.currentTimeMillis();
+        if(SyncService.isRunning()||now-lastSyncTapMs<2500){ show("Overview"); return; }
+        lastSyncTapMs=now;
+        if(!Scheduler.startSync(this,p.id,force)){ show("Overview"); return; }
+        heroPctShown=0; heroSyncStart=0;
         toast(force?"Re-uploading all files…":"Sync started");
         show("Overview");
     }
@@ -1468,7 +1623,7 @@ public class MainActivity extends Activity {
 
         // ---- About + Help ----
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        addRow(about,"Version","1.1.2");
+        addRow(about,"Version","1.1.3");
         addRow(about,"Website","autosync.lightsout.in");
         content.addView(about);
 
