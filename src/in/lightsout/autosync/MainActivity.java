@@ -19,8 +19,10 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    static final int BG=0xFF0B100F, CARD=0xFF161D1B, CARD2=0xFF1E2825,
-        TEAL=0xFF5EEAD4, TEALD=0xFF0F766E, TEXT=0xFFF2F5F4, MUTED=0xFF9DB3AD, RED=0xFFFCA5A5;
+    // Design tokens live in Ui (8pt grid, 4-step type scale, glass, ambient).
+    static final int BG=Ui.BG, CARD=0xFF161D1B, CARD2=0xFF1E2825,
+        TEAL=Ui.TEAL, TEALD=Ui.DEEP, TEXT=Ui.TEXT, MUTED=Ui.MUTED, RED=0xFFFCA5A5;
+    private int enterIndex=0;
     private Store store; private LinearLayout root, content, nav;
     private String tab="Overview";
     private Models.Pair draftPair; private Models.Account draftAccount;
@@ -33,7 +35,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         store=new Store(this);
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(Ui.ambientBg());
         root.setOnApplyWindowInsetsListener((v,insets)->{
             v.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
             return insets;
@@ -42,7 +44,7 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.addView(content);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
         nav=new LinearLayout(this); nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(0xFF101614); nav.setPadding(dp(8),dp(6),dp(8),dp(8));
+        nav.setBackground(Ui.glass(this,0)); nav.setPadding(dp(Ui.S2),dp(Ui.S2),dp(Ui.S2),dp(Ui.S2));
         root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);
         buildNav(); show("Overview");
@@ -58,32 +60,40 @@ public class MainActivity extends Activity {
     protected void onDestroy(){ try{ unregisterReceiver(syncDone); }catch(Exception ignored){} super.onDestroy(); }
     protected void onNewIntent(Intent i){ super.onNewIntent(i); setIntent(i); handleOAuth(i); }
 
-    int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density); }
+    int dp(int v){ return Ui.dp(this,v); } // every size snaps to the 8pt grid
     TextView text(String s,int size,int color,boolean bold){
-        TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color);
+        TextView t=new TextView(this); t.setText(s); t.setTextSize(Ui.type(size)); t.setTextColor(color);
+        t.setLineSpacing(0,1.15f);
         if(bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
     GradientDrawable round(int color,int radius){
+        if(color==CARD) return Ui.glass(this,radius);
+        if(color==CARD2) return Ui.glassDeep(this,radius);
+        if(color==TEAL) return Ui.primary(this,radius);
         GradientDrawable g=new GradientDrawable(); g.setColor(color); g.setCornerRadius(dp(radius)); return g;
     }
     LinearLayout card(){
         LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(CARD,20)); c.setPadding(dp(18),dp(16),dp(18),dp(16));
+        c.setBackground(Ui.glass(this,24)); c.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S3));
+        c.setElevation(dp(4));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.setMargins(dp(14),dp(7),dp(14),dp(7)); c.setLayoutParams(lp);
+        lp.setMargins(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2)); c.setLayoutParams(lp);
+        Ui.enter(c,enterIndex++);
         return c;
     }
     Button button(String label,boolean primary){
-        Button b=new Button(this); b.setText(label); b.setAllCaps(false); b.setTextSize(15);
+        Button b=new Button(this); b.setText(label); b.setAllCaps(false); b.setTextSize(Ui.BODY);
+        if(primary) b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(primary?0xFF06231E:TEAL);
-        b.setBackground(round(primary?TEAL:CARD2,28));
-        b.setPadding(dp(20),dp(10),dp(20),dp(10));
+        b.setBackground(primary?Ui.primary(this,32):Ui.glass(this,32));
+        b.setMinHeight(dp(Ui.S7)); b.setPadding(dp(Ui.S4),dp(Ui.S2),dp(Ui.S4),dp(Ui.S2));
+        Ui.pressable(b);
         return b;
     }
     EditText input(String hint,String value,boolean password){
         EditText e=new EditText(this); e.setHint(hint); e.setText(value==null?"":value);
-        e.setTextColor(TEXT); e.setHintTextColor(MUTED); e.setTextSize(15);
+        e.setTextColor(TEXT); e.setHintTextColor(MUTED); e.setTextSize(Ui.BODY);
         e.setBackground(round(CARD2,14)); e.setPadding(dp(14),dp(12),dp(14),dp(12));
         if(password) e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
@@ -94,7 +104,7 @@ public class MainActivity extends Activity {
         Spinner s=new Spinner(this);
         ArrayAdapter<String> ad=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,items){
             public View getView(int pos,View v,ViewGroup parent){
-                TextView t=(TextView)super.getView(pos,v,parent); t.setTextColor(TEXT); t.setTextSize(15); return t;
+                TextView t=(TextView)super.getView(pos,v,parent); t.setTextColor(TEXT); t.setTextSize(Ui.BODY); return t;
             }
             public View getDropDownView(int pos,View v,ViewGroup parent){
                 TextView t=(TextView)super.getDropDownView(pos,v,parent);
@@ -109,7 +119,7 @@ public class MainActivity extends Activity {
     }
     CheckBox check(String label,boolean value){
         CheckBox c=new CheckBox(this); c.setText(label); c.setChecked(value);
-        c.setTextColor(TEXT); c.setTextSize(15); c.setPadding(dp(4),dp(7),0,dp(7));
+        c.setTextColor(TEXT); c.setTextSize(Ui.BODY); c.setPadding(dp(4),dp(7),0,dp(7));
         return c;
     }
     LinearLayout row(View... views){
@@ -135,7 +145,7 @@ public class MainActivity extends Activity {
     Dialog themedDialog(String title,View body,String[] labels,boolean[] primary,Runnable[] actions){
         Dialog d=new Dialog(this);
         LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(roundStroke(CARD,24,0xFF2A4A43));
+        box.setBackground(Ui.glass(this,24)); box.setElevation(dp(Ui.S3));
         box.setPadding(dp(20),dp(18),dp(20),dp(16));
         if(title!=null&&!title.isEmpty()){
             TextView t=text(title,19,TEXT,true); t.setPadding(0,0,0,dp(10)); box.addView(t);
@@ -158,6 +168,8 @@ public class MainActivity extends Activity {
             box.addView(btns);
         }
         d.setContentView(box);
+        box.setAlpha(0f); box.setScaleX(0.96f); box.setScaleY(0.96f);
+        box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();
         if(d.getWindow()!=null){
             d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             d.getWindow().setLayout((int)(getResources().getDisplayMetrics().widthPixels*0.92),
@@ -176,9 +188,9 @@ public class MainActivity extends Activity {
     }
     void header(String title,String subtitle){
         LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.VERTICAL);
-        h.setPadding(dp(18),dp(16),dp(18),dp(4));
-        h.addView(text(title,30,TEAL,true));
-        if(subtitle!=null) h.addView(text(subtitle,13,MUTED,false));
+        h.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S2));
+        TextView ht=text(title,28,TEXT,true); ht.setLetterSpacing(-0.01f); h.addView(ht);
+        if(subtitle!=null) h.addView(text(subtitle,12,TEAL,true));
         content.addView(h);
     }
     void buildNav(){
@@ -186,9 +198,10 @@ public class MainActivity extends Activity {
         String[][] items={{"▦","Overview"},{"⇄","Activity"},{"🗂","Folders"},{"•••","More"}};
         for(String[] it:items){
             LinearLayout cell=new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER); cell.setPadding(0,dp(6),0,dp(6));
+            cell.setGravity(Gravity.CENTER); cell.setPadding(0,dp(Ui.S2),0,dp(Ui.S2));
             boolean active=tab.equals(it[1]);
-            if(active) cell.setBackground(round(0xFF24423C,24));
+            if(active) cell.setBackground(Ui.glass(this,24));
+            Ui.pressable(cell);
             TextView icon=text(it[0],17,active?TEAL:MUTED,true); icon.setGravity(Gravity.CENTER);
             TextView label=text(it[1],12,active?TEXT:MUTED,active); label.setGravity(Gravity.CENTER);
             cell.addView(icon); cell.addView(label);
@@ -197,7 +210,7 @@ public class MainActivity extends Activity {
         }
     }
     void show(String t){
-        tab=t; buildNav(); content.removeAllViews();
+        tab=t; enterIndex=0; buildNav(); content.removeAllViews();
         switch(t){
             case "Activity": activityScreen(); break;
             case "Folders": foldersScreen(); break;
@@ -217,13 +230,45 @@ public class MainActivity extends Activity {
     }
 
     void overviewScreen(){
-        header("Autosync","File sync & backup");
         JSONObject st=store.status();
         Models.Settings s=store.settings();
         List<Models.Pair> pairs=store.pairs();
         long enabled=pairs.stream().filter(p->p.enabled).count();
+        boolean running=SyncService.isRunning();
 
+        // Full-bleed hero: ambient light, ONE key number first, primary action.
+        Ui.HeroView hero=new Ui.HeroView(this);
+        hero.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S6));
+        hero.addView(text("◉  LIGHTS AUTOSYNC",12,TEAL,true));
+        hero.addView(text(running?"Syncing now":"Files synced",12,MUTED,false));
+        TextView big=text("0",28,TEXT,true); big.setLetterSpacing(-0.02f);
+        hero.addView(big);
+        if(running){
+            int tf=Math.max(1,st.optInt("progTotalFiles"));
+            int pct=Math.min(100,st.optInt("progDoneFiles")*100/tf);
+            Ui.countUp(big,pct,"%");
+            long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
+            hero.addView(text(st.optInt("progDoneFiles")+" / "+st.optInt("progTotalFiles")+" files"
+                +(spd>1024?"  •  "+fmtBytes(spd)+"/s":"")
+                +(eta>0?"  •  ETA "+eta+"s":""),12,MUTED,false));
+        } else {
+            long total=(long)st.optInt("uploaded")+st.optInt("downloaded")+st.optInt("skipped");
+            Ui.countUp(big,total,"");
+            hero.addView(text("last sync  •  "+fmtTime(st.optLong("lastEnd"))
+                +"  •  "+enabled+" pair"+(enabled==1?"":"s")+" on",12,MUTED,false));
+        }
+        Button heroSync=button(running?"⟳   Syncing…":"⟳   Sync now",true);
+        heroSync.setEnabled(!running);
+        heroSync.setOnClickListener(v->startSync());
+        LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);
+        hlp.setMargins(0,dp(Ui.S3),0,0); heroSync.setLayoutParams(hlp);
+        hero.addView(heroSync);
+        content.addView(hero,new LinearLayout.LayoutParams(-1,-2));
+
+        // Glass card layer floating over the hero's lower edge.
         LinearLayout c=card(); c.addView(text("Sync status",20,TEXT,true));
+        LinearLayout.LayoutParams clp=(LinearLayout.LayoutParams)c.getLayoutParams();
+        clp.topMargin=-dp(Ui.S4); c.setLayoutParams(clp);
         addRow(c,"Last sync",fmtTime(st.optLong("lastStart")));
         addRow(c,"ended at",fmtTime(st.optLong("lastEnd")));
         addRow(c,"Duration",st.optLong("durationSec")+" seconds");
@@ -245,8 +290,11 @@ public class MainActivity extends Activity {
             String cur=st.optString("progCurrent","");
             if(!cur.isEmpty()) addRow(pc,"Current file",cur);
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-            bar.setMax(Math.max(1,tf)); bar.setProgress(df);
-            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(10));
+            bar.setMax(Math.max(1,tf));
+            bar.setProgressTintList(ColorStateList.valueOf(TEAL));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF1E2B28));
+            if(Build.VERSION.SDK_INT>=24) bar.setProgress(df,true); else bar.setProgress(df);
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(Ui.S2));
             blp.setMargins(0,dp(8),0,dp(4)); bar.setLayoutParams(blp); pc.addView(bar);
             content.addView(pc);
             content.postDelayed(()->{ if(tab.equals("Overview")&&SyncService.isRunning()) show("Overview"); },1000);
@@ -311,11 +359,13 @@ public class MainActivity extends Activity {
             }
             content.addView(w);
         }
-        LinearLayout btnRow=new LinearLayout(this);
-        btnRow.setGravity(Gravity.END); btnRow.setPadding(dp(14),dp(8),dp(14),dp(18));
-        Button sync=button("⟳   Sync",true); sync.setTextSize(17);
-        sync.setOnClickListener(v->startSync());
-        btnRow.addView(sync); content.addView(btnRow);
+        Space tail=new Space(this);
+        content.addView(tail,new LinearLayout.LayoutParams(-1,dp(Ui.S4)));
+    }
+    void styleSwitch(Switch sw){
+        sw.setThumbTintList(ColorStateList.valueOf(TEAL));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF24423C));
+        Ui.pressable(sw);
     }
     void startSync(){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -446,7 +496,7 @@ public class MainActivity extends Activity {
             Models.Account a=store.account(p.accountId);
             LinearLayout c=card();
             LinearLayout top=row(text(p.name.isEmpty()?"Folder pair":p.name,17,TEXT,true));
-            Switch sw=new Switch(this); sw.setChecked(p.enabled);
+            Switch sw=new Switch(this); sw.setChecked(p.enabled); styleSwitch(sw);
             sw.setOnCheckedChangeListener((v,on)->{
                 List<Models.Pair> l=store.pairs();
                 for(Models.Pair x:l) if(x.id.equals(p.id)) x.enabled=on;
@@ -542,7 +592,7 @@ public class MainActivity extends Activity {
         CheckBox useDef=check("Use default sync options",draftPair.useDefaults); c.addView(useDef);
         c.addView(text("Default sync options are set in More → Settings.",12,MUTED,false));
         LinearLayout en=row(text("Folder pair enabled",15,TEXT,false));
-        Switch enabled=new Switch(this); enabled.setChecked(draftPair.enabled);
+        Switch enabled=new Switch(this); enabled.setChecked(draftPair.enabled); styleSwitch(enabled);
         en.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f)); en.addView(enabled);
         c.addView(en);
         content.addView(c);
@@ -842,7 +892,7 @@ public class MainActivity extends Activity {
         content.addView(s);
 
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        about.addView(text("Lights Autosync 1.0.6 — original lightweight clone of the Autosync concept.\n"
+        about.addView(text("Lights Autosync 1.1.0 — original lightweight clone of the Autosync concept.\n"
             +"• No broad storage permission: local folders use Android's folder picker (SAF).\n"
             +"• Passwords & tokens are encrypted with Android Keystore.\n"
             +"• Google Drive: choose your Google account on the device and allow access — direct connection, no Client ID. Other cloud providers use your own OAuth client ID.\n"
@@ -1045,7 +1095,7 @@ public class MainActivity extends Activity {
         driveStatusView.setGravity(Gravity.CENTER);
         driveStatusView.setPadding(0,dp(12),0,dp(12)); c.addView(driveStatusView);
         Button connect=button(connected?"Change Google account":"Connect Google Drive",true);
-        connect.setTextSize(17);
+        connect.setTextSize(Ui.BODY);
         connect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
         connect.setOnClickListener(v->connectGoogleDirect());
         c.addView(connect);

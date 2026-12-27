@@ -23,6 +23,7 @@ so the APK stays small and fast.
 - **Autosync** — background periodic sync (JobScheduler, survives reboot) with
   Wi-Fi-only, charging-only, minimum-battery and max-file-size limits.
   Manual sync ignores those limits, like the original.
+- **Design system UI (v1.1.0)** — React Bits-style effects recreated natively in Java (no React/WebView): full-bleed ambient-light hero with one key number first (sync % live, files synced otherwise) and count-up, layered glass cards floating over the hero, 8-point spacing grid, 4-step type scale, card entrance stagger, press micro-interactions, glass bottom nav/dialogs. Tokens in `Ui.java`, reusable as the app grows.
 - **Fast parallel transfers (v1.0.6)** — cloud uploads/downloads run 4 files at once by default (More → Settings: 1/2/4/6/8), small files upload in a single request, large files use 20 MiB resumable chunks, folder listings are cached during a sync, and Overview/notification show live speed + ETA. Rate limits automatically reduce concurrency.
 - **Modern UI (v1.0.5)** — app-themed dialogs, scan preview stat cards with Sync now / Re-upload all files, pair toggle OFF stops uploads immediately, redesigned Activity history, Google Drive connect is one button only.
 - **Reliable uploads (v1.0.4)** — one sync at a time (duplicate triggers skipped), existing Drive files are never duplicated, chunked resumable uploads with automatic retry, clean error messages.
