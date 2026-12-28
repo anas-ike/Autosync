@@ -151,6 +151,63 @@ public class CloudRemote implements Remote {
         } finally { pool.shutdownNow(); }
         return out;
     }
+    /** Folder-selector item counts. OneDrive/Box/pCloud/Yandex report the
+        count inline in list(); Drive and Dropbox need one count query per
+        folder (ids/entries only, parallel, capped). Best effort per folder:
+        a failed count leaves childCount=-1 and the row shows date only. */
+    public void fillChildCounts(List<Entry> folders) {
+        if(folders==null||folders.isEmpty()) return;
+        if(!a.provider.equals("Google Drive")&&!a.provider.equals("Dropbox")) return;
+        java.util.concurrent.ExecutorService pool=
+            java.util.concurrent.Executors.newFixedThreadPool(4);
+        try{
+            List<java.util.concurrent.Future<?>> futs=new ArrayList<>();
+            for(Entry e:folders){
+                if(!e.dir||e.childCount>=0) continue;
+                final Entry en=e;
+                futs.add(pool.submit(()->{
+                    try{ countChildren(en); }catch(Exception ignored){}
+                    return null;
+                }));
+            }
+            for(java.util.concurrent.Future<?> f:futs)
+                try{ f.get(); }catch(Exception ignored){}
+        } finally { pool.shutdownNow(); }
+    }
+    private void countChildren(Entry en) throws Exception {
+        final int cap=5000; int total=0;
+        if(a.provider.equals("Google Drive")){
+            String id=idCache.get(en.path);
+            if(id==null) return;
+            String page=null;
+            do{
+                String url="https://www.googleapis.com/drive/v3/files?pageSize=1000"
+                    +"&supportsAllDrives=true&includeItemsFromAllDrives=true"
+                    +"&fields=nextPageToken,files(id)&q="
+                    +Http.enc("'"+id+"' in parents and trashed=false");
+                if(page!=null) url+="&pageToken="+Http.enc(page);
+                JSONObject o=call("GET",url,null);
+                JSONArray f=o.optJSONArray("files");
+                total+=f==null?0:f.length();
+                page=o.optString("nextPageToken",null);
+                if(total>=cap){ en.childCount=cap; en.childCountCapped=true; return; }
+            }while(page!=null&&!page.isEmpty());
+        } else { // Dropbox
+            JSONObject body=new JSONObject();
+            body.put("path",en.path); body.put("recursive",false);
+            body.put("include_deleted",false); body.put("limit",2000);
+            JSONObject o=call("POST","https://api.dropboxapi.com/2/files/list_folder",body);
+            while(true){
+                JSONArray e=o.optJSONArray("entries");
+                total+=e==null?0:e.length();
+                if(total>=cap){ en.childCount=cap; en.childCountCapped=true; return; }
+                if(!o.optBoolean("has_more")) break;
+                JSONObject b=new JSONObject(); b.put("cursor",o.getString("cursor"));
+                o=call("POST","https://api.dropboxapi.com/2/files/list_folder/continue",b);
+            }
+        }
+        en.childCount=total;
+    }
     private String driveId(String path) throws Exception {
         path=Remote.norm(path); if(path.equals("/")) return "root";
         if(idCache.containsKey(path)) return idCache.get(path);
@@ -201,8 +258,11 @@ public class CloudRemote implements Remote {
             JSONArray v=o.optJSONArray("value");
             if(v!=null) for(int i=0;i<v.length();i++){
                 JSONObject x=v.getJSONObject(i);
-                out.add(new Entry(Remote.join(folder,x.getString("name")),x.has("folder"),
-                    x.optLong("size"),parseDate(x.optString("lastModifiedDateTime"))));
+                Entry en=new Entry(Remote.join(folder,x.getString("name")),x.has("folder"),
+                    x.optLong("size"),parseDate(x.optString("lastModifiedDateTime")));
+                JSONObject facet=x.optJSONObject("folder");
+                if(facet!=null) en.childCount=facet.optInt("childCount",-1);
+                out.add(en);
             }
             url=o.has("@odata.nextLink")?o.getString("@odata.nextLink"):null;
         }
@@ -245,8 +305,11 @@ public class CloudRemote implements Remote {
                 JSONObject x=e.getJSONObject(i);
                 String p=Remote.join(folder,x.getString("name"));
                 idCache.put(p,x.getString("id"));
-                out.add(new Entry(p,"folder".equals(x.optString("type")),
-                    x.optLong("size"),parseDate(x.optString("modified_at"))));
+                Entry en=new Entry(p,"folder".equals(x.optString("type")),
+                    x.optLong("size"),parseDate(x.optString("modified_at")));
+                JSONObject coll=x.optJSONObject("item_collection");
+                if(coll!=null) en.childCount=coll.optInt("total_count",-1);
+                out.add(en);
             }
             offset+=e.length(); if(offset>=o.optInt("total_count",offset)) break;
         }
@@ -258,8 +321,11 @@ public class CloudRemote implements Remote {
         JSONArray c=o.optJSONObject("metadata")==null?null:o.getJSONObject("metadata").optJSONArray("contents");
         if(c!=null) for(int i=0;i<c.length();i++){
             JSONObject x=c.getJSONObject(i);
-            out.add(new Entry(Remote.join(folder,x.getString("name")),x.optBoolean("isfolder"),
-                x.optLong("size"),parseDate(x.optString("modified"))));
+            Entry en=new Entry(Remote.join(folder,x.getString("name")),x.optBoolean("isfolder"),
+                x.optLong("size"),parseDate(x.optString("modified")));
+            JSONArray inner=x.optJSONArray("contents");
+            if(inner!=null) en.childCount=inner.length();
+            out.add(en);
         }
         return out;
     }
@@ -272,8 +338,11 @@ public class CloudRemote implements Remote {
         JSONArray items=o.optJSONObject("_embedded")==null?null:o.getJSONObject("_embedded").optJSONArray("items");
         if(items!=null) for(int i=0;i<items.length();i++){
             JSONObject x=items.getJSONObject(i);
-            out.add(new Entry(Remote.join(folder,x.getString("name")),"dir".equals(x.optString("type")),
-                x.optLong("size"),parseDate(x.optString("modified"))));
+            Entry en=new Entry(Remote.join(folder,x.getString("name")),"dir".equals(x.optString("type")),
+                x.optLong("size"),parseDate(x.optString("modified")));
+            JSONObject emb=x.optJSONObject("_embedded");
+            if(emb!=null) en.childCount=emb.optInt("total",-1);
+            out.add(en);
         }
         return out;
     }

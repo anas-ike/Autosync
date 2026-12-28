@@ -10,7 +10,9 @@ import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.*;
 import android.widget.*;
 import org.json.JSONObject;
@@ -1484,7 +1486,7 @@ public class MainActivity extends Activity {
 
         c.addView(text("Remote folder in cloud storage",13,MUTED,false));
         remotePathField=input("/Remote folder",draftPair.remotePath,false); c.addView(remotePathField);
-        Button browse=button("Browse remote folders",false);
+        Button browse=button("Choose remote folder",false);
         browse.setOnClickListener(v->{
             Models.Account a=accounts.get(account.getSelectedItemPosition());
             remoteBrowser(a,remotePathField.getText().toString());
@@ -1688,78 +1690,462 @@ public class MainActivity extends Activity {
         toast(force?"Re-uploading all files…":"Sync started");
         show("Overview");
     }
+    // ---- Folder selector (v1.2.2): bottom sheet for every provider ----
+    // Approved preview: Choose folder, provider card + Connected badge,
+    // clickable breadcrumb, search, folder rows with real items/date meta,
+    // Create new folder, Current selection, Select this folder.
+    private Dialog selectorDialog;
+    private Models.Account selectorAccount;
+    private String selectorCurrent="/";
+    private List<Remote.Entry> selectorFolders=new ArrayList<>();
+    private LinearLayout selectorList, selectorCrumb;
+    private TextView selectorCount, selectorSelection, selectorCrumbLine;
+    private EditText selectorSearch;
+    private Button selectorSelect;
+    private boolean selectorReady=false;
+    private int selectorSeq=0;
+
+    String selectorRootLabel(String provider){
+        switch(provider){
+            case "Google Drive": return "My Drive";
+            case "LAN/SMB": return "Network share";
+            case "SFTP (ssh/scp)": return "Server";
+            case "FTP": return "FTP server";
+            default: return provider;
+        }
+    }
+    String selectorDisplayPath(){
+        String root=selectorRootLabel(selectorAccount.provider);
+        return selectorCurrent.equals("/")?root:root+" / "+selectorCurrent.substring(1).replace("/", " / ");
+    }
+    String selectorMeta(Remote.Entry e){
+        List<String> parts=new ArrayList<>();
+        if(e.childCount>=0)
+            parts.add(e.childCount+(e.childCountCapped?"+":"")
+                +(e.childCount==1&&!e.childCountCapped?" item":" items"));
+        if(e.mtime>0)
+            parts.add(new SimpleDateFormat("MMM d, yyyy, h:mm a",Locale.US)
+                .format(new Date(e.mtime)));
+        if(parts.isEmpty()&&e.size>0) parts.add(fmtBytes(e.size));
+        return parts.isEmpty()?"Folder":String.join("  •  ",parts);
+    }
+    GradientDrawable selectorSurface(int color,int radius,boolean topOnly){
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(color);
+        float r=dp(radius);
+        if(topOnly) g.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
+        else { g.setCornerRadius(r); g.setStroke(Math.max(1,dp(1)/2),Ui.BORDER); }
+        return g;
+    }
+    LinearLayout selectorCardRow(){
+        LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(selectorSurface(CARD,16,false));
+        r.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S3));
+        return r;
+    }
+    FrameLayout selectorIconTile(int kind,int color,int tileDp,int iconDp,int bg){
+        FrameLayout tile=new FrameLayout(this);
+        tile.setBackground(selectorSurface(bg,12,false));
+        Ui.IconView icon=new Ui.IconView(this,kind,color);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(iconDp),dp(iconDp));
+        lp.gravity=Gravity.CENTER; tile.addView(icon,lp);
+        tile.setLayoutParams(new LinearLayout.LayoutParams(dp(tileDp),dp(tileDp)));
+        return tile;
+    }
+
     void remoteBrowser(Models.Account account,String start){
-        String current=Remote.norm(start==null||start.isEmpty()?"/":start);
-        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        selectorAccount=account;
+        selectorCurrent=Remote.norm(start==null||start.isEmpty()?"/":start);
+        selectorFolders=new ArrayList<>(); selectorReady=false;
+        String provider=account.provider;
+
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(selectorSurface(BG,24,true));
+        box.setPadding(dp(Ui.S4),dp(Ui.S2),dp(Ui.S4),dp(Ui.S3));
+
+        View handle=new View(this);
+        GradientDrawable hg=new GradientDrawable(); hg.setColor(Ui.MUTED_SURFACE);
+        hg.setCornerRadius(dp(4)); handle.setBackground(hg);
+        LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(dp(40),dp(4));
+        hlp.gravity=Gravity.CENTER_HORIZONTAL; hlp.bottomMargin=dp(Ui.S3);
+        box.addView(handle,hlp);
+
+        // Header: title + subtitle + close
+        LinearLayout head=new LinearLayout(this); head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles=new LinearLayout(this); titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(text("Choose folder",20,TEXT,true));
+        String dest=provider.equals("LAN/SMB")?"your network share"
+            :provider.equals("SFTP (ssh/scp)")?"your server"
+            :provider.equals("FTP")?"your FTP server":provider;
+        titles.addView(text("Select a destination in "+dest,15,MUTED,false));
+        head.addView(titles,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView close=text("×",20,MUTED,false); close.setGravity(Gravity.CENTER);
+        close.setBackground(selectorSurface(Ui.MUTED_SURFACE,20,false));
+        close.setContentDescription("Close folder selector");
+        Ui.pressable(close);
+        close.setOnClickListener(v->{ if(selectorDialog!=null) selectorDialog.dismiss(); });
+        head.addView(close,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        box.addView(head);
+
+        // Provider card: initial tile, name, breadcrumb line, Connected badge
+        LinearLayout prov=selectorCardRow();
+        LinearLayout.LayoutParams provLp=new LinearLayout.LayoutParams(-1,-2);
+        provLp.topMargin=dp(Ui.S3); prov.setLayoutParams(provLp);
+        FrameLayout initial=new FrameLayout(this);
+        initial.setBackground(selectorSurface(Ui.MUTED_SURFACE,12,false));
+        TextView init=text(provider.substring(0,1),20,TEAL,true);
+        init.setGravity(Gravity.CENTER);
+        initial.addView(init,new FrameLayout.LayoutParams(-1,-1));
+        prov.addView(initial,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout provText=new LinearLayout(this); provText.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams ptLp=new LinearLayout.LayoutParams(0,-2,1f);
+        ptLp.leftMargin=dp(Ui.S3); provText.setLayoutParams(ptLp);
+        TextView provName=text(provider,15,TEXT,true);
+        provName.setSingleLine(true); provName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        selectorCrumbLine=text("",12,MUTED,false);
+        selectorCrumbLine.setSingleLine(true);
+        selectorCrumbLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        provText.addView(provName); provText.addView(selectorCrumbLine);
+        prov.addView(provText);
+        LinearLayout badge=new LinearLayout(this); badge.setOrientation(LinearLayout.HORIZONTAL);
+        badge.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bgd=new GradientDrawable(); bgd.setColor(Ui.SUCCESS_BG);
+        bgd.setCornerRadius(dp(16)); badge.setBackground(bgd);
+        badge.setPadding(dp(Ui.S2),dp(Ui.S1),dp(Ui.S2),dp(Ui.S1));
+        View dot=new View(this);
+        GradientDrawable dg=new GradientDrawable(); dg.setShape(GradientDrawable.OVAL);
+        dg.setColor(SUCCESS); dot.setBackground(dg);
+        badge.addView(dot,new LinearLayout.LayoutParams(dp(8),dp(8)));
+        TextView conn=text(" Connected",12,SUCCESS,true); conn.setSingleLine(true);
+        badge.addView(conn);
+        prov.addView(badge);
+        box.addView(prov);
+
+        // Clickable breadcrumb chips
+        HorizontalScrollView crumbScroll=new HorizontalScrollView(this);
+        crumbScroll.setHorizontalScrollBarEnabled(false);
+        selectorCrumb=new LinearLayout(this); selectorCrumb.setOrientation(LinearLayout.HORIZONTAL);
+        selectorCrumb.setPadding(0,dp(Ui.S2),0,dp(Ui.S1));
+        crumbScroll.addView(selectorCrumb,new ViewGroup.LayoutParams(-2,-2));
+        box.addView(crumbScroll,new LinearLayout.LayoutParams(-1,-2));
+
+        // Search
+        LinearLayout searchRow=selectorCardRow();
+        searchRow.setPadding(dp(Ui.S3),dp(Ui.S1),dp(Ui.S3),dp(Ui.S1));
+        searchRow.addView(new Ui.IconView(this,Ui.IconView.SCAN,MUTED),
+            new LinearLayout.LayoutParams(dp(20),dp(20)));
+        selectorSearch=new EditText(this);
+        selectorSearch.setHint("Search folders…");
+        selectorSearch.setTextColor(TEXT); selectorSearch.setHintTextColor(Ui.FAINT);
+        selectorSearch.setTextSize(Ui.BODY); selectorSearch.setSingleLine(true);
+        selectorSearch.setBackgroundColor(Color.TRANSPARENT);
+        selectorSearch.setContentDescription("Search folders");
+        LinearLayout.LayoutParams sLp=new LinearLayout.LayoutParams(0,-2,1f);
+        sLp.leftMargin=dp(Ui.S2); selectorSearch.setLayoutParams(sLp);
+        selectorSearch.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+            public void afterTextChanged(Editable s){ renderSelectorFolders(); }
+        });
+        searchRow.addView(selectorSearch);
+        LinearLayout.LayoutParams srLp=new LinearLayout.LayoutParams(-1,-2);
+        srLp.topMargin=dp(Ui.S2); searchRow.setLayoutParams(srLp);
+        box.addView(searchRow);
+
+        // Folders header + count
+        LinearLayout fHead=new LinearLayout(this); fHead.setOrientation(LinearLayout.HORIZONTAL);
+        fHead.setGravity(Gravity.CENTER_VERTICAL);
+        fHead.setPadding(0,dp(Ui.S3),0,dp(Ui.S2));
+        fHead.addView(new Ui.IconView(this,Ui.IconView.FOLDER,TEAL),
+            new LinearLayout.LayoutParams(dp(20),dp(20)));
+        TextView fTitle=text("  Folders",15,TEXT,true); fHead.addView(fTitle);
+        fHead.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
+        selectorCount=text("",12,MUTED,false); fHead.addView(selectorCount);
+        box.addView(fHead);
+
+        // Folder list: exact height (never MATCH_PARENT in a wrap parent)
+        ScrollView sv=new ScrollView(this);
+        selectorList=new LinearLayout(this); selectorList.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(selectorList,new ViewGroup.LayoutParams(-1,-2));
+        int listH=(int)(getResources().getDisplayMetrics().heightPixels*0.34);
+        box.addView(sv,new LinearLayout.LayoutParams(-1,listH));
+
+        // Create new folder
+        LinearLayout create=selectorCardRow();
+        LinearLayout.LayoutParams crLp=new LinearLayout.LayoutParams(-1,-2);
+        crLp.topMargin=dp(Ui.S2); create.setLayoutParams(crLp);
+        FrameLayout plusTile=new FrameLayout(this);
+        plusTile.setBackground(selectorSurface(Ui.MUTED_SURFACE,12,false));
+        TextView plus=text("+",20,TEAL,true); plus.setGravity(Gravity.CENTER);
+        plusTile.addView(plus,new FrameLayout.LayoutParams(-1,-1));
+        create.addView(plusTile,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView createLabel=text("  Create new folder",15,TEAL,true);
+        create.addView(createLabel);
+        create.setContentDescription("Create new folder here");
+        Ui.pressable(create);
+        create.setOnClickListener(v->selectorCreateFolder());
+        box.addView(create);
+
+        // Current selection
+        LinearLayout sel=new LinearLayout(this); sel.setOrientation(LinearLayout.VERTICAL);
+        sel.setBackground(selectorSurface(Ui.MUTED_SURFACE,16,false));
+        sel.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
+        LinearLayout.LayoutParams selLp=new LinearLayout.LayoutParams(-1,-2);
+        selLp.topMargin=dp(Ui.S2); sel.setLayoutParams(selLp);
+        TextView cap=text("CURRENT SELECTION",12,MUTED,true);
+        cap.setLetterSpacing(0.12f); sel.addView(cap);
+        selectorSelection=text("",15,TEXT,true);
+        selectorSelection.setSingleLine(true);
+        selectorSelection.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sel.addView(selectorSelection);
+        box.addView(sel);
+
+        selectorSelect=button("Select this folder",true);
+        selectorSelect.setMinHeight(dp(56));
+        LinearLayout.LayoutParams btnLp=new LinearLayout.LayoutParams(-1,-2);
+        btnLp.topMargin=dp(Ui.S3); selectorSelect.setLayoutParams(btnLp);
+        selectorSelect.setOnClickListener(v->{
+            if(remotePathField!=null) remotePathField.setText(selectorCurrent);
+            if(selectorDialog!=null) selectorDialog.dismiss();
+        });
+        box.addView(selectorSelect);
+
+        TextView foot=text(provider+" folder selector · Secure & private",12,Ui.FAINT,false);
+        foot.setGravity(Gravity.CENTER); foot.setPadding(0,dp(Ui.S2),0,0);
+        box.addView(foot);
+
+        Dialog d=new Dialog(this);
+        selectorDialog=d;
+        d.setContentView(box);
+        if(d.getWindow()!=null){
+            d.getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+            d.getWindow().setGravity(Gravity.BOTTOM);
+            d.getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        d.setOnKeyListener((dlg,key,ev)->{
+            if(key==KeyEvent.KEYCODE_BACK&&ev.getAction()==KeyEvent.ACTION_UP){
+                if(!selectorCurrent.equals("/")){
+                    loadSelectorFolder(Remote.parent(selectorCurrent));
+                    return true;
+                }
+            }
+            return false;
+        });
+        d.setOnDismissListener(dlg->{ selectorSeq++; });
+        if(!Ui.reducedMotion(this)){
+            box.setTranslationY(dp(48)); box.setAlpha(0f);
+            box.animate().translationY(0f).alpha(1f).setDuration(260).start();
+        }
+        d.show();
+        loadSelectorFolder(selectorCurrent);
+    }
+
+    void renderSelectorCrumb(){
+        selectorCrumbLine.setText(selectorDisplayPath());
+        selectorSelection.setText(selectorDisplayPath());
+        selectorCrumb.removeAllViews();
+        List<String[]> crumbs=new ArrayList<>(); // {label,path}
+        crumbs.add(new String[]{selectorRootLabel(selectorAccount.provider),"/"});
+        if(!selectorCurrent.equals("/")){
+            String[] segs=selectorCurrent.substring(1).split("/");
+            String path="";
+            for(String seg:segs){ path+="/"+seg; crumbs.add(new String[]{seg,path}); }
+        }
+        for(int i=0;i<crumbs.size();i++){
+            final String path=crumbs.get(i)[1];
+            boolean last=i==crumbs.size()-1;
+            if(i>0){
+                TextView sep=text("  ›  ",12,MUTED,false);
+                sep.setGravity(Gravity.CENTER_VERTICAL);
+                selectorCrumb.addView(sep);
+            }
+            TextView chip=text(crumbs.get(i)[0],12,last?TEAL:MUTED,last);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(Ui.S2),dp(Ui.S1),dp(Ui.S2),dp(Ui.S1));
+            chip.setBackground(selectorSurface(last?Ui.MUTED_SURFACE:CARD,12,false));
+            chip.setContentDescription("Go to "+crumbs.get(i)[0]);
+            if(!last){
+                Ui.pressable(chip);
+                chip.setOnClickListener(v->loadSelectorFolder(path));
+            }
+            selectorCrumb.addView(chip);
+        }
+    }
+
+    void selectorStateRow(String title,String msg,boolean retry){
+        selectorList.removeAllViews();
+        LinearLayout card=selectorCardRow();
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin=dp(Ui.S2); card.setLayoutParams(lp);
+        TextView t=text(title,15,TEXT,true); t.setGravity(Gravity.CENTER);
+        card.addView(t);
+        if(msg!=null&&!msg.isEmpty()){
+            TextView m=text(msg,12,MUTED,false); m.setGravity(Gravity.CENTER);
+            m.setPadding(0,dp(Ui.S1),0,0); card.addView(m);
+        }
+        if(retry){
+            Button r=button("Try again",true);
+            LinearLayout.LayoutParams rLp=new LinearLayout.LayoutParams(-2,-2);
+            rLp.topMargin=dp(Ui.S2); r.setLayoutParams(rLp);
+            r.setOnClickListener(v->loadSelectorFolder(selectorCurrent));
+            card.addView(r);
+        }
+        selectorList.addView(card);
+    }
+
+    void renderSelectorFolders(){
+        if(selectorList==null||!selectorReady) return;
+        String q=selectorSearch==null?"":selectorSearch.getText().toString().trim()
+            .toLowerCase(Locale.US);
+        List<Remote.Entry> shown=new ArrayList<>();
+        for(Remote.Entry e:selectorFolders)
+            if(q.isEmpty()||Remote.name(e.path).toLowerCase(Locale.US).contains(q))
+                shown.add(e);
+        selectorCount.setText(q.isEmpty()
+            ?selectorFolders.size()+(selectorFolders.size()==1?" folder":" folders")
+            :shown.size()+" of "+selectorFolders.size()+" folders");
+        selectorList.removeAllViews();
+        if(shown.isEmpty()){
+            selectorStateRow(q.isEmpty()?"No folders here yet":"No folders match your search",
+                q.isEmpty()?"Create a new folder below, or select this folder as it is."
+                    :"Try a different name, or clear the search.",false);
+            return;
+        }
+        for(Remote.Entry e:shown){
+            final String path=e.path;
+            LinearLayout rowView=selectorCardRow();
+            rowView.setPadding(dp(Ui.S2),dp(Ui.S2),dp(Ui.S2),dp(Ui.S2));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            lp.bottomMargin=dp(Ui.S2); rowView.setLayoutParams(lp);
+            rowView.addView(selectorIconTile(Ui.IconView.FOLDER_FILL,TEAL,44,28,
+                Ui.MUTED_SURFACE));
+            LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams cLp=new LinearLayout.LayoutParams(0,-2,1f);
+            cLp.leftMargin=dp(Ui.S3); col.setLayoutParams(cLp);
+            TextView name=text(Remote.name(path),15,TEXT,true);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView meta=text(selectorMeta(e),12,MUTED,false);
+            meta.setSingleLine(true);
+            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(name); col.addView(meta);
+            rowView.addView(col);
+            rowView.addView(text("›",20,MUTED,false));
+            rowView.setContentDescription("Open folder "+Remote.name(path));
+            Ui.pressable(rowView);
+            rowView.setOnClickListener(v->loadSelectorFolder(path));
+            selectorList.addView(rowView);
+        }
+    }
+
+    String selectorPlainError(Exception e){
+        String m=e.getMessage()==null?"":e.getMessage();
+        String low=m.toLowerCase(Locale.US);
+        if(low.contains("mega")) return m;
+        if(low.contains("401")||low.contains("403")||low.contains("auth")
+                ||low.contains("permission")||low.contains("login"))
+            return "Sign-in was refused. Reconnect this account in More, then try again.";
+        if(low.contains("404")||low.contains("not found")||low.contains("no such"))
+            return "That folder could not be found. It may have been moved or deleted.";
+        if(low.contains("timeout")||low.contains("unable to resolve")
+                ||low.contains("network")||low.contains("connect"))
+            return "Could not reach the service. Check your internet connection and try again.";
+        return "Something went wrong while loading folders. Try again in a moment."
+            +(m.isEmpty()?"":"\n"+(m.length()>140?m.substring(0,140):m));
+    }
+
+    void loadSelectorFolder(String path){
+        selectorCurrent=Remote.norm(path);
+        selectorReady=false;
+        if(selectorSearch!=null) selectorSearch.setText("");
+        renderSelectorCrumb();
+        selectorCount.setText("");
+        selectorSelect.setEnabled(false); selectorSelect.setAlpha(0.5f);
+        selectorList.removeAllViews();
+        LinearLayout loading=new LinearLayout(this); loading.setOrientation(LinearLayout.VERTICAL);
+        loading.setGravity(Gravity.CENTER_HORIZONTAL);
+        loading.setPadding(0,dp(Ui.S5),0,dp(Ui.S5));
         ProgressBar bar=new ProgressBar(this); bar.setIndeterminate(true);
-        bar.setIndeterminateTintList(ColorStateList.valueOf(TEAL)); body.addView(bar);
-        Dialog dlg=themedDialog("Loading "+current+" …",body,new String[]{"Cancel"},
-            new boolean[]{false},new Runnable[]{null});
-        dlg.show();
+        bar.setIndeterminateTintList(ColorStateList.valueOf(TEAL));
+        loading.addView(bar);
+        TextView lm=text("Loading folders…",15,MUTED,false);
+        lm.setPadding(0,dp(Ui.S2),0,0); loading.addView(lm);
+        selectorList.addView(loading);
+        final int seq=++selectorSeq;
+        final Models.Account account=selectorAccount;
+        final String current=selectorCurrent;
         new Thread(()->{
             Remote remote=null;
             try{
                 remote=SyncEngine.remoteFor(account,store); remote.connect();
                 List<Remote.Entry> entries=remote.list(current);
-                List<String> folders=new ArrayList<>();
-                for(Remote.Entry e:entries) if(e.dir) folders.add(e.path);
-                Collections.sort(folders);
+                List<Remote.Entry> folders=new ArrayList<>();
+                for(Remote.Entry e:entries) if(e.dir) folders.add(e);
+                folders.sort((a,b)->Remote.name(a.path)
+                    .compareToIgnoreCase(Remote.name(b.path)));
+                try{ remote.fillChildCounts(folders); }catch(Exception ignored){}
                 runOnUiThread(()->{
-                    dlg.dismiss();
-                    List<String> items=new ArrayList<>();
-                    items.add("✓  Use this folder: "+current);
-                    items.add("+  Create new folder here");
-                    if(!current.equals("/")) items.add(".. (parent folder)");
-                    for(String f:folders) items.add(f);
-                    LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
-                    ScrollView sv=new ScrollView(this); sv.addView(list);
-                    sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
-                        (int)(getResources().getDisplayMetrics().heightPixels*0.5)));
-                    Dialog[] holder=new Dialog[1];
-                    for(int i=0;i<items.size();i++){
-                        final int which=i;
-                        TextView t=text(items.get(i),15,which==0?TEAL:TEXT,which==0);
-                        t.setPadding(dp(10),dp(12),dp(10),dp(12));
-                        t.setBackground(round(CARD2,14));
-                        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-                        lp.setMargins(0,dp(3),0,dp(3)); t.setLayoutParams(lp);
-                        t.setOnClickListener(v->{
-                            holder[0].dismiss();
-                            if(which==0){
-                                if(remotePathField!=null) remotePathField.setText(current);
-                            } else if(which==1){
-                                EditText e=input("Folder name","",false);
-                                themedDialog("New remote folder",e,
-                                    new String[]{"Cancel","Create"},new boolean[]{false,true},
-                                    new Runnable[]{null,()->{
-                                        String path=Remote.join(current,e.getText().toString().trim());
-                                        new Thread(()->{
-                                            Remote rm=null;
-                                            try{ rm=SyncEngine.remoteFor(account,store); rm.connect(); rm.mkdirs(path);
-                                                runOnUiThread(()->{ if(remotePathField!=null) remotePathField.setText(path);
-                                                    toast("Created "+path); });
-                                            }catch(Exception ex){ runOnUiThread(()->toast(ex.getMessage())); }
-                                            finally{ if(rm!=null) rm.close(); }
-                                        }).start();
-                                    }}).show();
-                            } else if(which==2&&!current.equals("/")){
-                                remoteBrowser(account,Remote.parent(current));
-                            } else {
-                                int idx=which-(current.equals("/")?2:3);
-                                remoteBrowser(account,folders.get(idx));
-                            }
-                        });
-                        list.addView(t);
-                    }
-                    holder[0]=themedDialog(current,sv,new String[]{"Cancel"},
-                        new boolean[]{false},new Runnable[]{null});
-                    holder[0].show();
+                    if(seq!=selectorSeq||selectorDialog==null||!selectorDialog.isShowing()) return;
+                    selectorFolders=folders; selectorReady=true;
+                    selectorSelect.setEnabled(true); selectorSelect.setAlpha(1f);
+                    renderSelectorFolders();
                 });
             }catch(Exception e){
-                runOnUiThread(()->{ dlg.dismiss(); infoDialog("Browse failed",e.getMessage()); });
+                runOnUiThread(()->{
+                    if(seq!=selectorSeq||selectorDialog==null||!selectorDialog.isShowing()) return;
+                    selectorFolders=new ArrayList<>(); selectorReady=false;
+                    selectorCount.setText("");
+                    selectorStateRow("Could not load folders",selectorPlainError(e),true);
+                });
             } finally { if(remote!=null) remote.close(); }
         }).start();
+    }
+
+    void selectorCreateFolder(){
+        EditText e=input("Folder name","",false);
+        themedDialog("Create new folder",e,
+            new String[]{"Cancel","Create"},new boolean[]{false,true},
+            new Runnable[]{null,()->{
+                String name=e.getText().toString().trim();
+                if(name.isEmpty()){ toast("Enter a folder name"); return; }
+                if(name.contains("/")||name.contains("\\")){
+                    toast("Folder name cannot contain /"); return;
+                }
+                final String path=Remote.join(selectorCurrent,name);
+                final Models.Account account=selectorAccount;
+                selectorReady=false;
+                selectorSelect.setEnabled(false); selectorSelect.setAlpha(0.5f);
+                selectorStateRow("Creating folder…","",false);
+                final int seq=++selectorSeq;
+                new Thread(()->{
+                    Remote rm=null;
+                    try{
+                        rm=SyncEngine.remoteFor(account,store); rm.connect();
+                        rm.mkdirs(path);
+                        runOnUiThread(()->{
+                            if(seq!=selectorSeq||selectorDialog==null
+                                    ||!selectorDialog.isShowing()) return;
+                            toast("Created "+name);
+                            loadSelectorFolder(path);
+                        });
+                    }catch(Exception ex){
+                        runOnUiThread(()->{
+                            if(seq!=selectorSeq||selectorDialog==null
+                                    ||!selectorDialog.isShowing()) return;
+                            selectorStateRow("Could not create folder",
+                                selectorPlainError(ex),true);
+                        });
+                    } finally { if(rm!=null) rm.close(); }
+                }).start();
+            }}).show();
     }
 
     /** More tab = approved preview target design (v1.1.2): Accounts card
