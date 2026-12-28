@@ -483,174 +483,375 @@ public class MainActivity extends Activity {
         return new SimpleDateFormat("EEE hh:mm a",Locale.US).format(new Date(ms));
     }
 
+    // ---- Combined Home helpers (v1.2.1: A storage-first + B tiles + C editorial) ----
+    long[] quotaOf(JSONObject st,Models.Account a){
+        String q=st.optString("quota_"+a.id,"");
+        if(q.contains(":")){
+            String[] parts=q.split(":");
+            try{ return new long[]{Long.parseLong(parts[0]),Long.parseLong(parts[1])}; }
+            catch(Exception ignored){}
+        }
+        return new long[]{-1,-1};
+    }
+    /** Real synced size of a pair from its snapshot signatures (size:mtime). */
+    long[] pairSnapshotSize(String pairId){
+        JSONObject snap=store.snapshot(pairId);
+        long bytes=0; int files=0;
+        Iterator<String> keys=snap.keys();
+        while(keys.hasNext()){
+            String sig=snap.optString(keys.next(),"");
+            int colon=sig.indexOf(':');
+            if(colon>0){
+                try{ bytes+=Long.parseLong(sig.substring(0,colon)); files++; }
+                catch(Exception ignored){}
+            }
+        }
+        return new long[]{bytes,files};
+    }
+    String nextSyncLabel(JSONObject st,Models.Settings s){
+        if(!s.autosync) return "Off";
+        long base=Math.max(st.optLong("lastEnd"),st.optLong("lastStart"));
+        if(base<=0) return "Soon";
+        long next=base+s.intervalMinutes*60000L;
+        if(next<=System.currentTimeMillis()) return "Soon";
+        return fmtTime(next);
+    }
+    TextView sectionTitle(String title){
+        TextView t=text(title,20,TEXT,true);
+        t.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),0);
+        return t;
+    }
+    /** Label + value + thin calm progress bar (storage breakdowns). */
+    void addBarRow(LinearLayout parent,String label,String value,float frac,int barColor){
+        LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0,dp(Ui.S2),0,0);
+        TextView l=text(label,15,TEXT,false);
+        l.setSingleLine(true); l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        r.addView(l,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView val=text(value,12,MUTED,true); val.setSingleLine(true);
+        LinearLayout.LayoutParams vlp=new LinearLayout.LayoutParams(-2,-2);
+        vlp.leftMargin=dp(Ui.S2); r.addView(val,vlp);
+        parent.addView(r);
+        FrameLayout track=new FrameLayout(this);
+        track.setBackground(round(Ui.MUTED_SURFACE,4));
+        LinearLayout.LayoutParams tlp=new LinearLayout.LayoutParams(-1,dp(Ui.S2));
+        tlp.setMargins(0,dp(Ui.S1),0,dp(Ui.S1)); track.setLayoutParams(tlp);
+        if(frac>0.005f){
+            View fill=new View(this);
+            fill.setBackground(round(barColor,4));
+            // Width set after layout: fraction of the measured track.
+            track.addOnLayoutChangeListener((v,left,top,right,bottom,ol,ot,orr,ob)->{
+                int w=right-left; if(w<=0) return;
+                int fw=Math.max(dp(Ui.S2),Math.round(w*Math.min(1f,frac)));
+                if(fill.getLayoutParams()==null||fill.getLayoutParams().width!=fw)
+                    fill.setLayoutParams(new FrameLayout.LayoutParams(fw,-1));
+            });
+            track.addView(fill,new FrameLayout.LayoutParams(0,-1));
+        }
+        parent.addView(track);
+    }
+    View homeTile(String value,String label,String sub,Runnable onTap){
+        LinearLayout t=new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL);
+        t.setBackground(Ui.glass(this,16)); t.setElevation(0);
+        t.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S3));
+        t.setContentDescription(label+": "+value+". "+sub);
+        TextView v=text(value,20,TEXT,true); v.setSingleLine(true);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END); t.addView(v);
+        t.addView(text(label,15,MUTED,false));
+        TextView s=text(sub,12,TEAL,false); s.setSingleLine(true);
+        s.setEllipsize(android.text.TextUtils.TruncateAt.END); t.addView(s);
+        Ui.pressable(t);
+        t.setOnClickListener(x->onTap.run());
+        return t;
+    }
+    void scanFromHome(List<Models.Pair> pairs){
+        if(pairs.isEmpty()){ toast("Add a folder pair first"); pairForm(null); return; }
+        if(pairs.size()==1){ scanPairDialog(pairs.get(0)); return; }
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        final Dialog[] holder=new Dialog[1];
+        for(Models.Pair p:pairs){
+            TextView opt=filterOption(p.name.isEmpty()?"Folder pair":p.name,false);
+            opt.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); scanPairDialog(p); });
+            body.addView(opt);
+        }
+        holder[0]=themedDialog("Scan which folder?",body,
+            new String[]{"Cancel"},new boolean[]{false},new Runnable[]{null});
+        holder[0].show();
+    }
+
+    /** Combined scrollable Home (v1.2.1). Cloud storage is the hero;
+        recent changes + sync status live in Activity (status also in
+        the Folders header) — deliberately not on Home. */
     void overviewScreen(){
         JSONObject st=store.status();
         Models.Settings s=store.settings();
         List<Models.Pair> pairs=store.pairs();
+        List<Models.Account> accounts=store.accounts();
         long enabled=pairs.stream().filter(p->p.enabled).count();
         boolean running=SyncService.isRunning();
 
-        // Calm editorial header: ONE key number first, primary action.
-        Ui.HeroView hero=new Ui.HeroView(this);
-        hero.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S2));
-        TextView brand=text("LIGHTS AUTOSYNC",12,TEAL,true);
-        brand.setLetterSpacing(0.22f); hero.addView(brand);
-        hero.addView(text(running?"Syncing now":"Files synced",12,MUTED,false));
-        TextView big=text("0",40,TEXT,true); big.setLetterSpacing(-0.02f);
-        hero.addView(big);
+        // 1) Greeting/date + account chip
+        LinearLayout head=new LinearLayout(this); head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),0);
+        String date=new SimpleDateFormat("EEEE, d MMMM",Locale.US).format(new Date());
+        TextView dateView=text(date.toUpperCase(Locale.US),12,TEAL,true);
+        dateView.setLetterSpacing(0.14f); head.addView(dateView);
+        int hour=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String greeting=hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
+        TextView greet=text(greeting,32,TEXT,true); greet.setLetterSpacing(-0.02f);
+        head.addView(greet);
+        LinearLayout chipRow=new LinearLayout(this); chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setPadding(0,dp(Ui.S2),0,0);
+        TextView chip;
+        if(accounts.isEmpty()){
+            chip=text("+  Add account",12,TEAL,true);
+            chip.setOnClickListener(v->providerPicker());
+        } else {
+            Models.Account first=accounts.get(0);
+            String info=st.optString("accountInfo_"+first.id,"");
+            chip=text(first.provider+"  ·  "+(info.isEmpty()?first.label():info)
+                +(accounts.size()>1?"  +"+(accounts.size()-1):""),12,TEXT,true);
+            chip.setOnClickListener(v->show("More"));
+        }
+        chip.setSingleLine(true); chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chip.setBackground(Ui.glassDeep(this,16));
+        chip.setPadding(dp(12),dp(Ui.S2),dp(12),dp(Ui.S2));
+        chip.setContentDescription(accounts.isEmpty()?"Add account":"Connected account, open More");
+        Ui.pressable(chip);
+        chipRow.addView(chip,new LinearLayout.LayoutParams(-2,-2));
+        head.addView(chipRow);
+        content.addView(head);
+
+        // 2) Cloud storage hero: large centre ring, huge %
+        long usedSum=0,totalSum=0; boolean anyUsed=false,anyTotal=false;
+        for(Models.Account a:accounts){
+            long[] q=quotaOf(st,a);
+            if(q[0]>=0){ usedSum+=q[0]; anyUsed=true; }
+            if(q[1]>0){ totalSum+=q[1]; anyTotal=true; }
+        }
+        LinearLayout storage=card();
+        storage.addView(text("Cloud storage",20,TEXT,true));
+        if(accounts.isEmpty()){
+            TextView none=text("No account connected yet.",15,MUTED,false);
+            none.setPadding(0,dp(Ui.S2),0,0); storage.addView(none);
+            Button add=button("+  Add account",true);
+            add.setOnClickListener(v->providerPicker());
+            LinearLayout.LayoutParams alp=new LinearLayout.LayoutParams(-1,-2);
+            alp.setMargins(0,dp(Ui.S3),0,0); add.setLayoutParams(alp); storage.addView(add);
+        } else {
+            float frac=(anyUsed&&anyTotal&&totalSum>0)?(float)usedSum/totalSum:0f;
+            FrameLayout ringBox=new FrameLayout(this);
+            Ui.RingView ring=new Ui.RingView(this);
+            ring.setContentDescription(anyTotal
+                ?"Cloud storage used "+Math.round(frac*100)+"%":"Cloud storage, quota not read yet");
+            ringBox.addView(ring,new FrameLayout.LayoutParams(-1,-1));
+            LinearLayout centre=new LinearLayout(this);
+            centre.setOrientation(LinearLayout.VERTICAL); centre.setGravity(Gravity.CENTER);
+            TextView pct=text(anyTotal?Math.round(frac*100)+"%":"—",32,TEXT,true);
+            pct.setGravity(Gravity.CENTER); pct.setLetterSpacing(-0.02f); centre.addView(pct);
+            TextView usedLbl=text("USED",12,MUTED,false);
+            usedLbl.setGravity(Gravity.CENTER); usedLbl.setLetterSpacing(0.12f);
+            centre.addView(usedLbl);
+            ringBox.addView(centre,new FrameLayout.LayoutParams(-1,-1));
+            LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(dp(176),dp(176));
+            rlp.gravity=Gravity.CENTER_HORIZONTAL;
+            rlp.setMargins(0,dp(Ui.S3),0,dp(Ui.S2));
+            storage.addView(ringBox,rlp);
+            ring.setFraction(frac);
+            if(anyUsed){
+                addRow(storage,"Used",fmtBytes(usedSum));
+                if(anyTotal){
+                    addRow(storage,"Free",fmtBytes(Math.max(0,totalSum-usedSum)));
+                    addRow(storage,"Total",fmtBytes(totalSum));
+                } else {
+                    addRow(storage,"Free","—");
+                    addRow(storage,"Total","—");
+                }
+            } else {
+                TextView note=text("Sync once to read quota",12,MUTED,false);
+                note.setGravity(Gravity.CENTER); storage.addView(note);
+            }
+        }
+        content.addView(storage);
+
+        // 3) Quick actions: Sync now + Add folder + Scan
+        LinearLayout actions=new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
+        String syncLabel="Sync now";
         if(running){
-            // Direct, monotonic % (v1.1.3): count-up restarting from 0 on
-            // every 1s rebuild made 6/6 show as 3%→8%→11% in the video.
             long ls=st.optLong("lastStart");
             if(ls!=heroSyncStart){ heroSyncStart=ls; heroPctShown=0; }
             int tf=Math.max(1,st.optInt("progTotalFiles"));
             int pct=st.optInt("progTotalFiles")<=0?0
                 :Math.min(100,st.optInt("progDoneFiles")*100/tf);
             heroPctShown=Math.max(heroPctShown,pct);
-            big.setText(heroPctShown+"%");
-            long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
-            hero.addView(text(st.optInt("progDoneFiles")+" / "+st.optInt("progTotalFiles")+" files"
-                +(spd>1024?"  •  "+fmtBytes(spd)+"/s":"")
-                +(eta>0?"  •  ETA "+fmtDuration(eta):""),12,MUTED,false));
-        } else {
-            long total=(long)st.optInt("uploaded")+st.optInt("downloaded")+st.optInt("skipped");
-            if(st.optLong("lastEnd")!=lastCountedEnd){
-                lastCountedEnd=st.optLong("lastEnd");
-                Ui.countUp(big,total,"");
-            } else big.setText(String.format(Locale.US,"%,d",total));
-            hero.addView(text("last sync  •  "+fmtTime(st.optLong("lastEnd"))
-                +"  •  "+enabled+" pair"+(enabled==1?"":"s")+" on",12,MUTED,false));
-        }
-        Button heroSync=button(running?"Syncing…":"Sync now",true);
-        heroSync.setEnabled(!running);
-        heroSync.setOnClickListener(v->{ v.setEnabled(false); startSync(); });
-        LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);
-        hlp.setMargins(0,dp(Ui.S3),0,0); heroSync.setLayoutParams(hlp);
-        hero.addView(heroSync);
-        content.addView(hero,new LinearLayout.LayoutParams(-1,-2));
-
-        LinearLayout c=card(); c.addView(text("Sync status",20,TEXT,true));
-        addRow(c,"Last sync",fmtTime(st.optLong("lastStart")));
-        addRow(c,"Ended",fmtTime(st.optLong("lastEnd")));
-        addRow(c,"Duration",fmtDuration(st.optLong("durationSec")));
-        addRow(c,"Status",SyncService.isRunning()?"Syncing…":st.optString("state","Ready"),TEAL);
-        addRow(c,"Autosync",s.autosync?("every "+s.intervalMinutes+" min"):"Off");
-        content.addView(c);
-        if(SyncService.isRunning()){
-            int df=st.optInt("progDoneFiles"), tf=st.optInt("progTotalFiles");
-            long db=st.optLong("progDoneBytes"), tb=st.optLong("progTotalBytes");
-            LinearLayout pc=card(); pc.addView(text("Sync progress",20,TEXT,true));
-            addRow(pc,"Files",df+" / "+tf+" done • "+Math.max(0,tf-df)+" left");
-            addRow(pc,"Data",fmtBytes(db)+" / "+fmtBytes(tb));
-            addRow(pc,"Remaining",fmtBytes(Math.max(0,tb-db))+" left");
-            addRow(pc,"Already synced (skip)",st.optInt("progSkipped")+" files");
-            long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
-            if(spd>1024) addRow(pc,"Speed",fmtBytes(spd)+"/s"
-                +(eta>0?" • ETA "+fmtDuration(eta):"")
-                +(st.optInt("progActive")>1?" • "+st.optInt("progActive")+" files at once":""));
-            String cur=st.optString("progCurrent","");
-            if(!cur.isEmpty()) addRow(pc,"Current file",cur);
-            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-            bar.setMax(Math.max(1,tf));
-            bar.setProgressTintList(ColorStateList.valueOf(TEAL));
-            bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.MUTED_SURFACE));
-            if(Build.VERSION.SDK_INT>=24) bar.setProgress(df,true); else bar.setProgress(df);
-            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(Ui.S2));
-            blp.setMargins(0,dp(8),0,dp(4)); bar.setLayoutParams(blp); pc.addView(bar);
-            content.addView(pc);
+            syncLabel="Syncing "+heroPctShown+"%";
             scheduleOverviewRefresh();
         }
-
-        if(enabled==0){
-            LinearLayout w=card();
-            TextView t=text("No folder pair configured and enabled. Nothing to sync.",15,RED,false);
-            t.setGravity(Gravity.CENTER); w.addView(t);
-            Button add=button("+  Add folder pair",true);
-            add.setOnClickListener(v->pairForm(null));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            lp.setMargins(0,dp(10),0,0); add.setLayoutParams(lp); w.addView(add);
-            content.addView(w);
+        Button sync=button(syncLabel,true);
+        sync.setEnabled(!running); sync.setSingleLine(true);
+        sync.setOnClickListener(v->{ v.setEnabled(false); startSync(); });
+        Button addFolder=button("Add folder",false); addFolder.setSingleLine(true);
+        addFolder.setOnClickListener(v->pairForm(null));
+        Button scan=button("Scan",false); scan.setSingleLine(true);
+        scan.setOnClickListener(v->scanFromHome(pairs));
+        Button[] quick={sync,addFolder,scan};
+        for(int i=0;i<quick.length;i++){
+            LinearLayout.LayoutParams qlp=new LinearLayout.LayoutParams(0,-2,i==0?1.4f:1f);
+            if(i>0) qlp.leftMargin=dp(Ui.S2);
+            quick[i].setLayoutParams(qlp); actions.addView(quick[i]);
         }
-        String errs=st.optString("errors","");
-        if(!errs.isEmpty()){
-            LinearLayout w=card();
-            w.addView(text("Last sync errors",16,RED,true));
-            w.addView(text(errs.trim(),13,MUTED,false));
-            content.addView(w);
+        content.addView(actions);
+        if(running){
+            long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
+            TextView prog=text(st.optInt("progDoneFiles")+" / "+st.optInt("progTotalFiles")+" files"
+                +(spd>1024?"  •  "+fmtBytes(spd)+"/s":"")
+                +(eta>0?"  •  ETA "+fmtDuration(eta):""),12,MUTED,false);
+            prog.setGravity(Gravity.CENTER);
+            content.addView(prog);
         }
-        LinearLayout rc=card(); rc.addView(text("Recent changes",20,TEXT,true));
-        addRow(rc,"↑ Uploaded",st.optInt("uploaded")+" files · "+fmtBytes(st.optLong("bytesUp")));
-        addRow(rc,"↓ Downloaded",st.optInt("downloaded")+" files · "+fmtBytes(st.optLong("bytesDown")));
-        addRow(rc,"Deleted on device",st.optInt("deletedLocal")+" files");
-        addRow(rc,"Deleted in cloud",st.optInt("deletedRemote")+" files");
-        addRow(rc,"✓ Skipped (already synced)",st.optInt("skipped")+" · "+fmtBytes(st.optLong("skippedBytes")));
-        content.addView(rc);
 
-        List<Models.Account> accounts=store.accounts();
+        // 4) Dashboard tiles (2-col, tappable)
+        LinearLayout tileRow1=new LinearLayout(this); tileRow1.setOrientation(LinearLayout.HORIZONTAL);
+        tileRow1.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),0);
+        View t1=homeTile(String.valueOf(pairs.size()),"Folder pairs",
+            enabled+" on",()->show("Folders"));
+        View t2=homeTile(String.valueOf(accounts.size()),"Accounts",
+            accounts.isEmpty()?"Add one":"Connected",()->show("More"));
+        tileRow1.addView(t1,new LinearLayout.LayoutParams(0,-2,1f));
+        LinearLayout.LayoutParams t2lp=new LinearLayout.LayoutParams(0,-2,1f);
+        t2lp.leftMargin=dp(Ui.S2); tileRow1.addView(t2,t2lp);
+        content.addView(tileRow1);
+        LinearLayout tileRow2=new LinearLayout(this); tileRow2.setOrientation(LinearLayout.HORIZONTAL);
+        tileRow2.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
+        View t3=homeTile(nextSyncLabel(st,s),"Next sync",
+            s.autosync?"every "+s.intervalMinutes+" min":"Autosync off",()->show("More"));
+        View t4=homeTile(String.valueOf(s.parallelTransfers),"Parallel uploads",
+            "at once",()->show("More"));
+        tileRow2.addView(t3,new LinearLayout.LayoutParams(0,-2,1f));
+        LinearLayout.LayoutParams t4lp=new LinearLayout.LayoutParams(0,-2,1f);
+        t4lp.leftMargin=dp(Ui.S2); tileRow2.addView(t4,t4lp);
+        content.addView(tileRow2);
+
+        // 5a) Storage by folder (real snapshot sizes)
+        content.addView(sectionTitle("Storage by folder"));
+        LinearLayout byFolder=card();
+        List<Object[]> folderSizes=new ArrayList<>();
+        long maxFolder=0;
+        for(Models.Pair p:pairs){
+            long[] sz=pairSnapshotSize(p.id);
+            folderSizes.add(new Object[]{p,sz[0],sz[1]});
+            if(sz[0]>maxFolder) maxFolder=sz[0];
+        }
+        folderSizes.sort((a,b)->Long.compare((Long)b[1],(Long)a[1]));
+        boolean anyFolder=false;
+        for(Object[] e:folderSizes){
+            long bytes=(Long)e[1]; if(bytes<=0) continue;
+            anyFolder=true;
+            Models.Pair p=(Models.Pair)e[0];
+            addBarRow(byFolder,p.name.isEmpty()?"Folder pair":p.name,
+                fmtBytes(bytes)+" · "+e[2]+" files",
+                maxFolder>0?(float)bytes/maxFolder:0f,TEAL);
+        }
+        if(!anyFolder)
+            byFolder.addView(text(pairs.isEmpty()?"No folder pairs yet."
+                :"Sync once to see folder sizes here.",15,MUTED,false));
+        content.addView(byFolder);
+
+        // 5b) Storage by account (real quotas)
+        content.addView(sectionTitle("Storage by account"));
+        LinearLayout byAccount=card();
         if(accounts.isEmpty()){
-            LinearLayout w=card();
-            w.addView(text("Cloud storage",20,TEXT,true));
-            w.addView(text("No account connected yet.",14,MUTED,false));
-            Button add=button("+  Add account",true);
-            add.setOnClickListener(v->providerPicker());
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            lp.setMargins(0,dp(10),0,0); add.setLayoutParams(lp); w.addView(add);
-            content.addView(w);
+            byAccount.addView(text("No account connected yet.",15,MUTED,false));
         }
         for(Models.Account a:accounts){
-            LinearLayout w=card();
-            w.addView(text("Cloud storage",20,TEXT,true));
+            long[] q=quotaOf(st,a);
             String info=st.optString("accountInfo_"+a.id,"");
-            addRow(w,a.provider,info.isEmpty()?a.label():info);
-            String q=st.optString("quota_"+a.id,"");
-            long used=-1,total=-1;
-            if(q.contains(":")){
-                String[] parts=q.split(":");
-                try{ used=Long.parseLong(parts[0]); total=Long.parseLong(parts[1]); }
-                catch(Exception ignored){}
-            }
-            // Variant B: ring donut, % in centre, aligned Used/Available/Quota.
-            LinearLayout ringRow=new LinearLayout(this);
-            ringRow.setOrientation(LinearLayout.HORIZONTAL);
-            ringRow.setGravity(Gravity.CENTER_VERTICAL);
-            ringRow.setPadding(0,dp(Ui.S3),0,dp(Ui.S2));
-            FrameLayout ringBox=new FrameLayout(this);
-            Ui.RingView ring=new Ui.RingView(this);
-            float frac=(used>=0&&total>0)?(float)used/total:0f;
-            ring.setContentDescription("Storage used "+Math.round(frac*100)+"%");
-            ringBox.addView(ring,new FrameLayout.LayoutParams(-1,-1));
-            LinearLayout centre=new LinearLayout(this);
-            centre.setOrientation(LinearLayout.VERTICAL);
-            centre.setGravity(Gravity.CENTER);
-            TextView pct=text(total>0?Math.round(frac*100)+"%":"—",20,TEXT,true);
-            pct.setGravity(Gravity.CENTER); centre.addView(pct);
-            TextView usedLbl=text("USED",12,MUTED,false);
-            usedLbl.setGravity(Gravity.CENTER); usedLbl.setLetterSpacing(0.08f);
-            centre.addView(usedLbl);
-            ringBox.addView(centre,new FrameLayout.LayoutParams(-1,-1));
-            ringRow.addView(ringBox,new LinearLayout.LayoutParams(dp(128),dp(128)));
-            LinearLayout stats=new LinearLayout(this);
-            stats.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams stlp=new LinearLayout.LayoutParams(0,-2,1f);
-            stlp.leftMargin=dp(Ui.S3); stats.setLayoutParams(stlp);
-            if(used>=0){
-                addRow(stats,"Used",fmtBytes(used));
-                if(total>0){
-                    long avail=Math.max(0,total-used);
-                    addRow(stats,"Available",fmtBytes(avail));
-                    addRow(stats,"Quota",fmtBytes(total));
-                } else {
-                    addRow(stats,"Available","—");
-                    addRow(stats,"Quota","—");
-                }
-            } else {
-                stats.addView(text("Sync once to read quota",12,MUTED,false));
-            }
-            ringRow.addView(stats);
-            w.addView(ringRow);
-            ring.setFraction(frac);
-            content.addView(w);
+            String label=a.provider+" · "+(info.isEmpty()?a.label():info);
+            if(q[0]>=0&&q[1]>0)
+                addBarRow(byAccount,label,fmtBytes(q[0])+" / "+fmtBytes(q[1])
+                    +" · "+Math.round(100f*q[0]/q[1])+"%",(float)q[0]/q[1],Ui.SECONDARY);
+            else if(q[0]>=0)
+                addBarRow(byAccount,label,fmtBytes(q[0])+" used",0f,Ui.SECONDARY);
+            else
+                addBarRow(byAccount,label,"Sync once to read quota",0f,Ui.SECONDARY);
         }
+        content.addView(byAccount);
+
+        // 6) Folder pairs with liquid toggles
+        content.addView(sectionTitle("Folder pairs"));
+        LinearLayout pairCard=card();
+        if(pairs.isEmpty()){
+            pairCard.addView(text("No folder pairs yet.",15,MUTED,false));
+            Button add=button("+  Add folder pair",true);
+            add.setOnClickListener(v->pairForm(null));
+            LinearLayout.LayoutParams alp=new LinearLayout.LayoutParams(-1,-2);
+            alp.setMargins(0,dp(Ui.S3),0,0); add.setLayoutParams(alp); pairCard.addView(add);
+        }
+        for(int i=0;i<pairs.size();i++){
+            Models.Pair p=pairs.get(i);
+            if(i>0){
+                View div=new View(this); div.setBackgroundColor(Ui.DIVIDER);
+                pairCard.addView(div,new LinearLayout.LayoutParams(-1,1));
+            }
+            LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0,dp(Ui.S2),0,dp(Ui.S2));
+            Ui.IconView icon=new Ui.IconView(this,Ui.IconView.FOLDER_FILL,TEAL);
+            row.addView(icon,new LinearLayout.LayoutParams(dp(Ui.S6),dp(Ui.S6)));
+            LinearLayout names=new LinearLayout(this); names.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1f);
+            nlp.leftMargin=dp(12); nlp.rightMargin=dp(Ui.S2); names.setLayoutParams(nlp);
+            TextView name=text(p.name.isEmpty()?"Folder pair":p.name,15,TEXT,true);
+            name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            names.addView(name);
+            Models.Account a=store.account(p.accountId);
+            TextView sub=text(p.method+" · "+(a==null?"account missing":a.provider)
+                +" "+p.remotePath,12,MUTED,false);
+            sub.setSingleLine(true); sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            names.addView(sub);
+            row.addView(names);
+            Ui.SquashToggle sw=new Ui.SquashToggle(this); sw.setChecked(p.enabled);
+            sw.setContentDescription((p.name.isEmpty()?"Folder pair":p.name)+" enabled");
+            sw.setOnChangedListener(on->{
+                List<Models.Pair> l=store.pairs();
+                for(Models.Pair x:l) if(x.id.equals(p.id)) x.enabled=on;
+                store.savePairs(l);
+                store.log(new SimpleDateFormat("dd MMM HH:mm:ss",Locale.US).format(new Date())
+                    +"  "+(on?"Pair turned ON: ":"Skipped (pair is OFF): ")+p.name);
+                toast(on?"Pair on — will sync":"Pair OFF — uploads stopped");
+                markOthersDirty(0);
+                content.postDelayed(()->{ if(tab.equals("Overview")&&!subScreen) buildPage(0,true); },450);
+            });
+            row.addView(sw);
+            pairCard.addView(row);
+        }
+        content.addView(pairCard);
+
+        // 7) Next scheduled sync + autosync toggle
+        LinearLayout next=card();
+        LinearLayout nextRow=new LinearLayout(this); nextRow.setOrientation(LinearLayout.HORIZONTAL);
+        nextRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout nextText=new LinearLayout(this); nextText.setOrientation(LinearLayout.VERTICAL);
+        nextText.addView(text("Next scheduled sync",20,TEXT,true));
+        nextText.addView(text(s.autosync
+            ?nextSyncLabel(st,s)+" · every "+s.intervalMinutes+" min"
+            :"Autosync is off",15,MUTED,false));
+        nextRow.addView(nextText,new LinearLayout.LayoutParams(0,-2,1f));
+        Ui.SquashToggle autoSw=new Ui.SquashToggle(this); autoSw.setChecked(s.autosync);
+        autoSw.setContentDescription("Autosync");
+        autoSw.setOnChangedListener(on->{
+            Models.Settings ns=store.settings(); ns.autosync=on;
+            store.saveSettings(ns); Scheduler.apply(this);
+            toast(on?"Autosync on":"Autosync off");
+            markOthersDirty(0);
+            content.postDelayed(()->{ if(tab.equals("Overview")&&!subScreen) buildPage(0,true); },450);
+        });
+        nextRow.addView(autoSw);
+        next.addView(nextRow);
+        content.addView(next);
+
         Space tail=new Space(this);
         content.addView(tail,new LinearLayout.LayoutParams(-1,dp(Ui.S4)));
     }
@@ -663,6 +864,55 @@ public class MainActivity extends Activity {
         toast("Sync started");
         root.postDelayed(()->{ if(tab.equals("Overview")&&!subScreen) buildPage(0,true);
             else pageDirty[0]=true; },600);
+    }
+
+    /** Sync status + recent changes summary — moved off Home (v1.2.1),
+        now at the top of Activity's scrolling list. */
+    LinearLayout syncStatusCard(){
+        JSONObject st=store.status();
+        Models.Settings s=store.settings();
+        LinearLayout c=card();
+        c.addView(text("Sync status",20,TEXT,true));
+        addRow(c,"Last sync",fmtTime(st.optLong("lastStart")));
+        addRow(c,"Ended",fmtTime(st.optLong("lastEnd")));
+        addRow(c,"Duration",fmtDuration(st.optLong("durationSec")));
+        addRow(c,"Status",SyncService.isRunning()?"Syncing\u2026":st.optString("state","Ready"),TEAL);
+        addRow(c,"Autosync",s.autosync?("every "+s.intervalMinutes+" min"):"Off");
+        if(SyncService.isRunning()){
+            int df=st.optInt("progDoneFiles"), tf=st.optInt("progTotalFiles");
+            long db=st.optLong("progDoneBytes"), tb=st.optLong("progTotalBytes");
+            addRow(c,"Files",df+" / "+tf+" done \u2022 "+Math.max(0,tf-df)+" left");
+            addRow(c,"Data",fmtBytes(db)+" / "+fmtBytes(tb));
+            addRow(c,"Remaining",fmtBytes(Math.max(0,tb-db))+" left");
+            addRow(c,"Already synced (skip)",st.optInt("progSkipped")+" files");
+            long spd=st.optLong("progSpeedBps"); long eta=st.optLong("progEtaSec",-1);
+            if(spd>1024) addRow(c,"Speed",fmtBytes(spd)+"/s"
+                +(eta>0?" \u2022 ETA "+fmtDuration(eta):"")
+                +(st.optInt("progActive")>1?" \u2022 "+st.optInt("progActive")+" files at once":""));
+            String cur=st.optString("progCurrent","");
+            if(!cur.isEmpty()) addRow(c,"Current file",cur);
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(Math.max(1,tf));
+            bar.setProgressTintList(ColorStateList.valueOf(TEAL));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.MUTED_SURFACE));
+            if(Build.VERSION.SDK_INT>=24) bar.setProgress(df,true); else bar.setProgress(df);
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(Ui.S2));
+            blp.setMargins(0,dp(Ui.S2),0,dp(Ui.S1)); bar.setLayoutParams(blp); c.addView(bar);
+        }
+        String errs=st.optString("errors","");
+        if(!errs.isEmpty()){
+            TextView et=text("Last sync errors",15,RED,true);
+            et.setPadding(0,dp(Ui.S3),0,0); c.addView(et);
+            c.addView(text(errs.trim(),12,MUTED,false));
+        }
+        TextView rc=text("Recent changes",20,TEXT,true);
+        rc.setPadding(0,dp(Ui.S4),0,0); c.addView(rc);
+        addRow(c,"\u2191 Uploaded",st.optInt("uploaded")+" files \u00b7 "+fmtBytes(st.optLong("bytesUp")));
+        addRow(c,"\u2193 Downloaded",st.optInt("downloaded")+" files \u00b7 "+fmtBytes(st.optLong("bytesDown")));
+        addRow(c,"Deleted on device",st.optInt("deletedLocal")+" files");
+        addRow(c,"Deleted in cloud",st.optInt("deletedRemote")+" files");
+        addRow(c,"\u2713 Skipped (already synced)",st.optInt("skipped")+" \u00b7 "+fmtBytes(st.optLong("skippedBytes")));
+        return c;
     }
 
     void activityScreen(){
@@ -745,6 +995,7 @@ public class MainActivity extends Activity {
         rows.setPadding(0,dp(Ui.S2),0,dp(Ui.S4));
         listScroll.addView(rows,new ViewGroup.LayoutParams(-1,-2));
         content.addView(listScroll,new LinearLayout.LayoutParams(-1,0,1f));
+        rows.addView(syncStatusCard());
 
         // Group matching entries by day, preserving newest-first order.
         LinkedHashMap<String,List<String[]>> groups=new LinkedHashMap<>();
@@ -1113,7 +1364,10 @@ public class MainActivity extends Activity {
     }
 
     void foldersScreen(){
-        header("Folders","Folder pairs");
+        JSONObject fst=store.status();
+        header("Folders",SyncService.isRunning()?"Syncing now"
+            :"Last sync "+fmtTime(fst.optLong("lastEnd"))+" \u00b7 "
+                +fst.optString("state","Ready"));
         List<Models.Pair> pairs=store.pairs();
         if(pairs.isEmpty()){
             LinearLayout c=card();
