@@ -19,9 +19,26 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    // Design tokens live in Ui (8pt grid, 4-step type scale, glass, ambient).
-    static final int BG=Ui.BG, CARD=0xFF161D1B, CARD2=0xFF1E2825,
-        TEAL=Ui.TEAL, TEALD=Ui.DEEP, TEXT=Ui.TEXT, MUTED=Ui.MUTED, RED=0xFFFCA5A5;
+    // Warm Minimal tokens live in Ui; these aliases are repointed by
+    // applyTheme() (System/Light/Dark) before any screen is built.
+    static int BG, CARD, CARD2, TEAL, TEALD, TEXT, MUTED, RED, INFO, WARNING, SUCCESS;
+    void applyTheme(){
+        Ui.applyTheme(this,store.get("themeMode"));
+        BG=Ui.BG; CARD=Ui.SURFACE; CARD2=Ui.ELEVATED;
+        TEAL=Ui.PRIMARY; TEALD=Ui.PRIMARY_PRESSED;
+        TEXT=Ui.TEXT; MUTED=Ui.MUTED; RED=Ui.ERROR;
+        INFO=Ui.INFO; WARNING=Ui.WARNING; SUCCESS=Ui.SUCCESS;
+        if(getWindow()!=null){
+            getWindow().setStatusBarColor(BG);
+            getWindow().setNavigationBarColor(BG);
+            int flags=getWindow().getDecorView().getSystemUiVisibility();
+            if(Ui.dark) flags&=~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                |View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            else flags|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                |View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
     private int enterIndex=0;
     private Store store; private LinearLayout root, content;
     // Swipe pager: one page per tab, manual drag-follow/snap (Ui.Pager).
@@ -68,6 +85,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b){
         super.onCreate(b);
         store=new Store(this);
+        applyTheme();
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(Ui.ambientBg());
         // Bottom inset goes to the nav wrap so the pill floats above the
@@ -168,8 +186,8 @@ public class MainActivity extends Activity {
     }
     LinearLayout card(){
         LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.glass(this,24)); c.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S3));
-        c.setElevation(dp(4));
+        c.setBackground(Ui.glass(this,16)); c.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S3));
+        c.setElevation(0); // flat card, thin border
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.setMargins(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2)); c.setLayoutParams(lp);
         if(!suppressEnter) Ui.enter(c,enterIndex++);
@@ -178,8 +196,8 @@ public class MainActivity extends Activity {
     Button button(String label,boolean primary){
         Button b=new Button(this); b.setText(label); b.setAllCaps(false); b.setTextSize(Ui.BODY);
         if(primary) b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(primary?0xFF06231E:TEAL);
-        b.setBackground(primary?Ui.primary(this,32):Ui.glass(this,32));
+        b.setTextColor(primary?Ui.ON_PRIMARY:TEXT);
+        b.setBackground(primary?Ui.primary(this,12):Ui.glassDeep(this,12));
         b.setMinHeight(dp(Ui.S7)); b.setPadding(dp(Ui.S4),dp(Ui.S2),dp(Ui.S4),dp(Ui.S2));
         Ui.pressable(b);
         return b;
@@ -210,10 +228,8 @@ public class MainActivity extends Activity {
         lp.setMargins(0,dp(5),0,dp(5)); s.setLayoutParams(lp);
         return s;
     }
-    CheckBox check(String label,boolean value){
-        CheckBox c=new CheckBox(this); c.setText(label); c.setChecked(value);
-        c.setTextColor(TEXT); c.setTextSize(Ui.BODY); c.setPadding(dp(4),dp(7),0,dp(7));
-        return c;
+    Ui.CheckRow check(String label,boolean value){
+        return new Ui.CheckRow(this,label,value);
     }
     LinearLayout row(View... views){
         LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
@@ -228,7 +244,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<parent.getChildCount();i++)
             if(parent.getChildAt(i) instanceof LinearLayout) hasRow=true;
         if(hasRow){
-            View div=new View(this); div.setBackgroundColor(0x14FFFFFF);
+            View div=new View(this); div.setBackgroundColor(Ui.DIVIDER);
             parent.addView(div,new LinearLayout.LayoutParams(-1,1));
         }
         LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
@@ -258,7 +274,7 @@ public class MainActivity extends Activity {
     Dialog themedDialog(String title,View body,String[] labels,boolean[] primary,Runnable[] actions){
         Dialog d=new Dialog(this);
         LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(Ui.glass(this,24)); box.setElevation(dp(Ui.S3));
+        box.setBackground(Ui.glass(this,20)); box.setElevation(dp(Ui.S2));
         box.setPadding(dp(20),dp(18),dp(20),dp(16));
         if(title!=null&&!title.isEmpty()){
             TextView t=text(title,19,TEXT,true); t.setPadding(0,0,0,dp(10)); box.addView(t);
@@ -295,6 +311,22 @@ public class MainActivity extends Activity {
         themedDialog(title,m,new String[]{"Cancel",positive},new boolean[]{false,true},
             new Runnable[]{null,onPositive}).show();
     }
+    /** Destructive confirm: press-and-hold button, release cancels. */
+    void holdConfirmDialog(String title,String msg,String holdLabel,Runnable onPositive){
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(text(msg,14,MUTED,false));
+        Ui.HoldButton hold=new Ui.HoldButton(this,holdLabel);
+        LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);
+        hlp.setMargins(0,dp(Ui.S3),0,0); hold.setLayoutParams(hlp);
+        body.addView(hold);
+        TextView hint=text("Press and hold to confirm. Release to cancel.",12,MUTED,false);
+        hint.setGravity(Gravity.CENTER); hint.setPadding(0,dp(Ui.S2),0,0);
+        body.addView(hint);
+        Dialog d=themedDialog(title,body,new String[]{"Cancel"},
+            new boolean[]{false},new Runnable[]{null});
+        hold.setHoldAction(()->{ d.dismiss(); onPositive.run(); });
+        d.show();
+    }
     void infoDialog(String title,String msg){
         TextView m=text(msg,14,MUTED,false);
         themedDialog(title,m,new String[]{"OK"},new boolean[]{true},new Runnable[]{null}).show();
@@ -309,11 +341,11 @@ public class MainActivity extends Activity {
         }
         content.addView(h);
     }
-    /** Floating glass bottom nav: 4 equal cells, sliding indicator pill. */
+    /** Flat bottom nav: 4 equal cells, sliding indicator pill. */
     void buildNav(LinearLayout navWrap){
         navPill=new FrameLayout(this);
-        navPill.setBackground(Ui.glass(this,28));
-        navPill.setElevation(dp(Ui.S3));
+        navPill.setBackground(Ui.glass(this,20));
+        navPill.setElevation(0);
         navPill.setContentDescription("Bottom navigation");
         int pad=dp(6);
         navPill.setPadding(pad,pad,pad,pad);
@@ -458,9 +490,9 @@ public class MainActivity extends Activity {
         long enabled=pairs.stream().filter(p->p.enabled).count();
         boolean running=SyncService.isRunning();
 
-        // Full-bleed hero: ambient light, ONE key number first, primary action.
+        // Calm editorial header: ONE key number first, primary action.
         Ui.HeroView hero=new Ui.HeroView(this);
-        hero.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S6));
+        hero.setPadding(dp(Ui.S4),dp(Ui.S4),dp(Ui.S4),dp(Ui.S2));
         TextView brand=text("LIGHTS AUTOSYNC",12,TEAL,true);
         brand.setLetterSpacing(0.22f); hero.addView(brand);
         hero.addView(text(running?"Syncing now":"Files synced",12,MUTED,false));
@@ -497,10 +529,7 @@ public class MainActivity extends Activity {
         hero.addView(heroSync);
         content.addView(hero,new LinearLayout.LayoutParams(-1,-2));
 
-        // Glass card layer floating over the hero's lower edge.
         LinearLayout c=card(); c.addView(text("Sync status",20,TEXT,true));
-        LinearLayout.LayoutParams clp=(LinearLayout.LayoutParams)c.getLayoutParams();
-        clp.topMargin=-dp(Ui.S4); c.setLayoutParams(clp);
         addRow(c,"Last sync",fmtTime(st.optLong("lastStart")));
         addRow(c,"Ended",fmtTime(st.optLong("lastEnd")));
         addRow(c,"Duration",fmtDuration(st.optLong("durationSec")));
@@ -524,7 +553,7 @@ public class MainActivity extends Activity {
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             bar.setMax(Math.max(1,tf));
             bar.setProgressTintList(ColorStateList.valueOf(TEAL));
-            bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF1E2B28));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.MUTED_SURFACE));
             if(Build.VERSION.SDK_INT>=24) bar.setProgress(df,true); else bar.setProgress(df);
             LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(Ui.S2));
             blp.setMargins(0,dp(8),0,dp(4)); bar.setLayoutParams(blp); pc.addView(bar);
@@ -625,11 +654,6 @@ public class MainActivity extends Activity {
         Space tail=new Space(this);
         content.addView(tail,new LinearLayout.LayoutParams(-1,dp(Ui.S4)));
     }
-    void styleSwitch(Switch sw){
-        sw.setThumbTintList(ColorStateList.valueOf(TEAL));
-        sw.setTrackTintList(ColorStateList.valueOf(0xFF24423C));
-        Ui.pressable(sw);
-    }
     void startSync(){
         long now=System.currentTimeMillis();
         if(SyncService.isRunning()||now-lastSyncTapMs<2500) return; // one tap = one run
@@ -658,7 +682,7 @@ public class MainActivity extends Activity {
         LinearLayout chips=new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL);
         chips.setPadding(dp(12),dp(Ui.S2),dp(12),dp(Ui.S2));
         chips.addView(summaryChip("↑ "+up,"uploaded",TEAL),new LinearLayout.LayoutParams(0,-2,1f));
-        chips.addView(summaryChip("↓ "+down,"downloaded",0xFF7DD3FC),new LinearLayout.LayoutParams(0,-2,1f));
+        chips.addView(summaryChip("↓ "+down,"downloaded",INFO),new LinearLayout.LayoutParams(0,-2,1f));
         chips.addView(summaryChip("✓ "+skip,"skipped",MUTED),new LinearLayout.LayoutParams(0,-2,1f));
         chips.addView(summaryChip("! "+err,"errors",err>0?RED:MUTED),new LinearLayout.LayoutParams(0,-2,1f));
         content.addView(chips);
@@ -667,11 +691,11 @@ public class MainActivity extends Activity {
         LinearLayout actions=new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.setBackgroundColor(0xE6061A16);
+        actions.setBackgroundColor(BG);
         actions.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
         Button clear=button("Clear history",false);
         clear.setSingleLine(true); clear.setPadding(dp(Ui.S2),0,dp(Ui.S2),0);
-        clear.setOnClickListener(v->confirmDialog("Clear history?","All sync history entries will be removed.","Clear",
+        clear.setOnClickListener(v->holdConfirmDialog("Clear history?","All sync history entries will be removed.","Hold to clear",
             ()->{ store.clearHistory(); expandedDays.clear(); show("Activity"); }));
         Models.Settings st=store.settings();
         Button hide=button(st.hideExclusions?"Show exclusions":"Hide exclusions",false);
@@ -710,7 +734,7 @@ public class MainActivity extends Activity {
         }
         actions.addView(filterWrap,new LinearLayout.LayoutParams(dp(Ui.S7),dp(Ui.S7)));
         content.addView(actions);
-        View actionsDiv=new View(this); actionsDiv.setBackgroundColor(0x1F5EEAD4);
+        View actionsDiv=new View(this); actionsDiv.setBackgroundColor(Ui.DIVIDER);
         content.addView(actionsDiv,new LinearLayout.LayoutParams(-1,1));
 
         // Scrolling list: date-wise accordion groups (v1.1.2). Latest date
@@ -926,18 +950,18 @@ public class MainActivity extends Activity {
         int icon=Ui.IconView.INFO; String title=msg,sub=""; int color=MUTED;
         Object[][] kinds={
             {"Uploaded ",Ui.IconView.UP,TEAL},
-            {"Downloaded ",Ui.IconView.DOWN,0xFF7DD3FC},
+            {"Downloaded ",Ui.IconView.DOWN,INFO},
             {"Skipped (already in cloud): ",Ui.IconView.CHECK,MUTED},
-            {"Skipped (pair is OFF): ",Ui.IconView.PAUSE,0xFFFBBF24},
+            {"Skipped (pair is OFF): ",Ui.IconView.PAUSE,WARNING},
             {"Pair turned ON: ",Ui.IconView.CHECK,TEAL},
             {"ERROR ",Ui.IconView.WARN,RED},
-            {"Deleted in device: ",Ui.IconView.TRASH,0xFFFBBF24},
-            {"Deleted in cloud: ",Ui.IconView.TRASH,0xFFFBBF24},
+            {"Deleted in device: ",Ui.IconView.TRASH,WARNING},
+            {"Deleted in cloud: ",Ui.IconView.TRASH,WARNING},
             {"Excluded by name/hidden rule: ",Ui.IconView.BLOCK,MUTED},
             {"Sync started: ",Ui.IconView.SYNC,TEAL},
             {"Sync finished: ",Ui.IconView.CHECK,TEAL},
             {"Pair done: ",Ui.IconView.CHECK,TEAL},
-            {"Sync stopped: ",Ui.IconView.PAUSE,0xFFFBBF24},
+            {"Sync stopped: ",Ui.IconView.PAUSE,WARNING},
             {"Scan: ",Ui.IconView.SCAN,TEAL},
             {"Retry ",Ui.IconView.SYNC,MUTED}};
         for(Object[] k:kinds){
@@ -1117,9 +1141,9 @@ public class MainActivity extends Activity {
             pairSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             names.addView(pairSub);
             top.addView(names);
-            Switch sw=new Switch(this); sw.setChecked(p.enabled); styleSwitch(sw);
+            Ui.SquashToggle sw=new Ui.SquashToggle(this); sw.setChecked(p.enabled);
             sw.setContentDescription("Pair enabled");
-            sw.setOnCheckedChangeListener((v,on)->{
+            sw.setOnChangedListener(on->{
                 List<Models.Pair> l=store.pairs();
                 for(Models.Pair x:l) if(x.id.equals(p.id)) x.enabled=on;
                 store.savePairs(l);
@@ -1160,8 +1184,8 @@ public class MainActivity extends Activity {
             Button edit=button("Edit",false); edit.setOnClickListener(v->pairForm(p));
             Button scan=button("Scan",false); scan.setOnClickListener(v->scanPairDialog(p));
             Button del=button("Delete",false); del.setTextColor(RED);
-            del.setOnClickListener(v->confirmDialog("Delete folder pair?",
-                "Files are not deleted, only this pairing.","Delete",()->{
+            del.setOnClickListener(v->holdConfirmDialog("Delete folder pair?",
+                "Files are not deleted, only this pairing.","Hold to delete",()->{
                     List<Models.Pair> l=store.pairs(); l.removeIf(x->x.id.equals(p.id));
                     store.savePairs(l); show("Folders");
                 }));
@@ -1231,19 +1255,19 @@ public class MainActivity extends Activity {
 
         c.addView(text("Sync method",13,MUTED,false));
         Spinner method=spinner(Models.METHODS,draftPair.method); c.addView(method);
-        CheckBox exHidden=check("Exclude hidden files",draftPair.excludeHidden); c.addView(exHidden);
-        CheckBox exSub=check("Exclude subfolders",draftPair.excludeSubfolders); c.addView(exSub);
-        CheckBox delEmpty=check("Delete empty subfolders",draftPair.deleteEmpty); c.addView(delEmpty);
-        CheckBox instant=check("Instant upload",draftPair.instantUpload); c.addView(instant);
-        CheckBox byName=check("Select files by name",draftPair.selectByName); c.addView(byName);
+        Ui.CheckRow exHidden=check("Exclude hidden files",draftPair.excludeHidden); c.addView(exHidden);
+        Ui.CheckRow exSub=check("Exclude subfolders",draftPair.excludeSubfolders); c.addView(exSub);
+        Ui.CheckRow delEmpty=check("Delete empty subfolders",draftPair.deleteEmpty); c.addView(delEmpty);
+        Ui.CheckRow instant=check("Instant upload",draftPair.instantUpload); c.addView(instant);
+        Ui.CheckRow byName=check("Select files by name",draftPair.selectByName); c.addView(byName);
         EditText inc=input("Include patterns, one per line (e.g. *.jpg)",draftPair.includePatterns,false);
         inc.setMinLines(2); c.addView(inc);
         EditText exc=input("Exclude patterns, one per line (e.g. *.tmp)",draftPair.excludePatterns,false);
         exc.setMinLines(2); c.addView(exc);
-        CheckBox useDef=check("Use default sync options",draftPair.useDefaults); c.addView(useDef);
+        Ui.CheckRow useDef=check("Use default sync options",draftPair.useDefaults); c.addView(useDef);
         c.addView(text("Default sync options are set in More → Settings.",12,MUTED,false));
         LinearLayout en=row(text("Folder pair enabled",15,TEXT,false));
-        Switch enabled=new Switch(this); enabled.setChecked(draftPair.enabled); styleSwitch(enabled);
+        Ui.SquashToggle enabled=new Ui.SquashToggle(this); enabled.setChecked(draftPair.enabled);
         en.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f)); en.addView(enabled);
         c.addView(en);
         content.addView(c);
@@ -1334,11 +1358,11 @@ public class MainActivity extends Activity {
         body.addView(r1);
         LinearLayout r2=new LinearLayout(this); r2.setOrientation(LinearLayout.HORIZONTAL);
         r2.addView(statCard("↑ TO UPLOAD",String.valueOf(plan.upload),fmtBytes(plan.uploadBytes),TEAL));
-        r2.addView(statCard("↓ TO DOWNLOAD",String.valueOf(plan.download),fmtBytes(plan.downloadBytes),0xFF7DD3FC));
+        r2.addView(statCard("↓ TO DOWNLOAD",String.valueOf(plan.download),fmtBytes(plan.downloadBytes),INFO));
         body.addView(r2);
         LinearLayout r3=new LinearLayout(this); r3.setOrientation(LinearLayout.HORIZONTAL);
         r3.addView(statCard("TO DELETE",String.valueOf(plan.deleteLocal+plan.deleteRemote),
-            "device "+plan.deleteLocal+" • cloud "+plan.deleteRemote,0xFFFBBF24));
+            "device "+plan.deleteLocal+" • cloud "+plan.deleteRemote,WARNING));
         r3.addView(statCard("LOCAL FILES",String.valueOf(plan.localFiles),fmtBytes(plan.localBytes),TEXT));
         body.addView(r3);
         if(plan.excluded>0) body.addView(text("Excluded by rules/size: "+plan.excluded+" files",12,MUTED,false));
@@ -1358,9 +1382,9 @@ public class MainActivity extends Activity {
             body.addView(chips);
         }
         addSample(body,"↑ Will upload",plan.uploadList,TEAL);
-        addSample(body,"↓ Will download",plan.downloadList,0xFF7DD3FC);
+        addSample(body,"↓ Will download",plan.downloadList,INFO);
         addSample(body,"✓ Already there (skip)",plan.skippedList,MUTED);
-        addSample(body,"Will delete",plan.deleteList,0xFFFBBF24);
+        addSample(body,"Will delete",plan.deleteList,WARNING);
         ScrollView sv=new ScrollView(this); sv.addView(body);
         sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
             (int)(getResources().getDisplayMetrics().heightPixels*0.55)));
@@ -1510,7 +1534,7 @@ public class MainActivity extends Activity {
             r.addView(who,new LinearLayout.LayoutParams(0,-2,1f));
             View dot=new View(this);
             GradientDrawable dg=new GradientDrawable(); dg.setShape(GradientDrawable.OVAL);
-            dg.setColor(0xFF34D399); dot.setBackground(dg);
+            dg.setColor(SUCCESS); dot.setBackground(dg);
             LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(dp(8),dp(8));
             dlp.rightMargin=dp(Ui.S2); r.addView(dot,dlp);
             r.addView(text("›",20,MUTED,false));
@@ -1539,6 +1563,33 @@ public class MainActivity extends Activity {
         // ---- Settings (rows wired to real settings, saved immediately) ----
         final Models.Settings set=store.settings();
         LinearLayout s=card(); s.addView(text("Settings",20,TEXT,true));
+        divider(s);
+        String themeMode=store.get("themeMode");
+        String themeLabel="dark".equals(themeMode)?"Dark"
+            :"light".equals(themeMode)?"Light":"System";
+        s.addView(settingValueRow("Appearance","Warm Minimal theme",themeLabel,v->{
+            String[] modes={"system","light","dark"};
+            String[] labels={"System","Light","Dark"};
+            LinearLayout body=new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.addView(text("System follows your phone's light/dark setting.",
+                15,MUTED,false));
+            final Dialog[] holder=new Dialog[1];
+            for(int i=0;i<modes.length;i++){
+                final String mode=modes[i];
+                TextView opt=filterOption(labels[i],mode.equals(
+                    store.get("themeMode").isEmpty()?"system":store.get("themeMode")));
+                opt.setOnClickListener(x->{
+                    store.put("themeMode",mode);
+                    if(holder[0]!=null) holder[0].dismiss();
+                    recreate();
+                });
+                body.addView(opt);
+            }
+            holder[0]=themedDialog("Appearance",body,
+                new String[]{"Cancel"},new boolean[]{false},new Runnable[]{null});
+            holder[0].show();
+        }));
         divider(s);
         s.addView(settingValueRow("Parallel transfers","Files at once",
             String.valueOf(set.parallelTransfers),v->{
@@ -1575,7 +1626,7 @@ public class MainActivity extends Activity {
                 trow.setGravity(Gravity.CENTER_VERTICAL);
                 trow.addView(text("Autosync",15,TEXT,true),
                     new LinearLayout.LayoutParams(0,-2,1f));
-                Switch sw=new Switch(this); sw.setChecked(cur.autosync); styleSwitch(sw);
+                Ui.SquashToggle sw=new Ui.SquashToggle(this); sw.setChecked(cur.autosync);
                 trow.addView(sw); body.addView(trow);
                 TextView il=text("Interval (minutes, min 15)",12,MUTED,false);
                 il.setPadding(0,dp(Ui.S3),0,0); body.addView(il);
@@ -1623,7 +1674,7 @@ public class MainActivity extends Activity {
 
         // ---- About + Help ----
         LinearLayout about=card(); about.addView(text("About",20,TEXT,true));
-        addRow(about,"Version","1.1.3");
+        addRow(about,"Version","1.2.0");
         addRow(about,"Website","autosync.lightsout.in");
         content.addView(about);
 
@@ -1646,7 +1697,7 @@ public class MainActivity extends Activity {
         content.addView(tail,new LinearLayout.LayoutParams(-1,dp(Ui.S4)));
     }
     void divider(LinearLayout parent){
-        View div=new View(this); div.setBackgroundColor(0x14FFFFFF);
+        View div=new View(this); div.setBackgroundColor(Ui.DIVIDER);
         parent.addView(div,new LinearLayout.LayoutParams(-1,1));
     }
     interface ToggleAction{ void apply(boolean on); }
@@ -1659,9 +1710,9 @@ public class MainActivity extends Activity {
         who.addView(text(title,15,TEXT,true));
         who.addView(text(subtitle,12,MUTED,false));
         r.addView(who,new LinearLayout.LayoutParams(0,-2,1f));
-        Switch sw=new Switch(this); sw.setChecked(value); styleSwitch(sw);
+        Ui.SquashToggle sw=new Ui.SquashToggle(this); sw.setChecked(value);
         sw.setContentDescription(title);
-        sw.setOnCheckedChangeListener((b,on)->action.apply(on));
+        sw.setOnChangedListener(on->action.apply(on));
         r.addView(sw);
         return r;
     }
@@ -1727,7 +1778,7 @@ public class MainActivity extends Activity {
             t.setPadding(dp(6),dp(14),dp(6),dp(14));
             t.setOnClickListener(v->accountForm(p,null));
             c.addView(t);
-            View div=new View(this); div.setBackgroundColor(0xFF2A3532);
+            View div=new View(this); div.setBackgroundColor(Ui.DIVIDER);
             c.addView(div,new LinearLayout.LayoutParams(-1,1));
         }
         content.addView(c);
@@ -1826,9 +1877,9 @@ public class MainActivity extends Activity {
         Button cancel=button("Cancel",false); cancel.setOnClickListener(v->show("More"));
         r.addView(cancel); r.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
         if(existing!=null){
-            Button del=button("Delete",false);
-            del.setOnClickListener(v->confirmDialog("Delete account?",
-                "Folder pairs using it will stop syncing.","Delete",()->{
+            Button del=button("Delete",false); del.setTextColor(RED);
+            del.setOnClickListener(v->holdConfirmDialog("Delete account?",
+                "Folder pairs using it will stop syncing.","Hold to delete",()->{
                     List<Models.Account> l=store.accounts(); l.removeIf(x->x.id.equals(existing.id));
                     store.saveAccounts(l); show("More");
                 }));
@@ -1903,9 +1954,9 @@ public class MainActivity extends Activity {
             Button disconnect=button("Disconnect",false);
             LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,-2);
             dlp.setMargins(0,dp(8),0,0); disconnect.setLayoutParams(dlp);
-            disconnect.setOnClickListener(v->confirmDialog("Disconnect Google Drive?",
+            disconnect.setOnClickListener(v->holdConfirmDialog("Disconnect Google Drive?",
                 "Folder pairs using this account will stop syncing until you connect again.",
-                "Disconnect",()->{
+                "Hold to disconnect",()->{
                     draftAccount.googleAccount=""; draftAccount.accessToken="";
                     draftAccount.refreshToken=""; draftAccount.treeUri="";
                     store.upsertAccount(draftAccount);
@@ -1918,9 +1969,9 @@ public class MainActivity extends Activity {
         Button cancel=button("Cancel",false); cancel.setOnClickListener(v->show("More"));
         r.addView(cancel); r.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1f));
         if(existing!=null){
-            Button del=button("Delete account",false);
-            del.setOnClickListener(v->confirmDialog("Delete account?",
-                "Folder pairs using it will stop syncing.","Delete",()->{
+            Button del=button("Delete account",false); del.setTextColor(RED);
+            del.setOnClickListener(v->holdConfirmDialog("Delete account?",
+                "Folder pairs using it will stop syncing.","Hold to delete",()->{
                     List<Models.Account> l=store.accounts(); l.removeIf(x->x.id.equals(existing.id));
                     store.saveAccounts(l); show("More");
                 }));

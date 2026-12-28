@@ -2,6 +2,12 @@ package in.lightsout.autosync;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.provider.Settings;
+import android.view.HapticFeedbackConstants;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -20,11 +26,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Design system (v1.1.2) — React Bits-style effects recreated natively in Java.
- * v1.1.1 added manual swipe paging, custom-drawn icons and the storage ring.
- * Tokens: 8-point spacing grid, 4-step type scale, layered glass, ambient light.
- * No React/WebView, no blur: translucent gradients + highlight strokes keep 60fps
- * and the APK small. Reusable as the app grows: every screen builds from these.
+ * Design system (v1.2.0) — Warm Minimal, approved preview.
+ * Warm editorial minimalism: ivory/taupe/sage light theme, warm charcoal
+ * dark theme, flat cards with thin borders, 8-point grid, four-step type
+ * scale, original hand-drawn icons. No glass, neon, gradients or ambient
+ * glow. Tokens are semantic and mutable so System/Light/Dark repoints every
+ * component without touching screens. Native Java only: no AndroidX/Material.
  */
 final class Ui {
     private Ui(){}
@@ -35,7 +42,7 @@ final class Ui {
     static int grid(int v){ return Math.max(S1, Math.round(v/4f)*4); }
 
     // ---- Type scale: exactly four sizes app-wide ----
-    static final int DISPLAY=40, TITLE=20, BODY=15, CAPTION=12;
+    static final int DISPLAY=32, TITLE=20, BODY=15, CAPTION=12;
     static int type(int legacy){
         if(legacy>=28) return DISPLAY;
         if(legacy>=17) return TITLE;
@@ -43,42 +50,89 @@ final class Ui {
         return CAPTION;
     }
 
-    // ---- Colour / ambient palette ----
-    static final int BG=0xFF070D0C, TEAL=0xFF5EEAD4, MINT=0xFF34D399,
-        DEEP=0xFF0F766E, TEXT=0xFFF2F5F4, MUTED=0xFF9DB3AD;
+    // ---- Warm Minimal semantic tokens (set by applyTheme) ----
+    static boolean dark=false;
+    static int BG, BG2, SURFACE, ELEVATED, MUTED_SURFACE, TEXT, MUTED, FAINT,
+        PRIMARY, PRIMARY_PRESSED, ON_PRIMARY, SECONDARY, BORDER, DIVIDER,
+        SUCCESS, WARNING, ERROR, INFO, SUCCESS_BG, WARNING_BG, ERROR_BG, INFO_BG;
+    // Legacy aliases kept for existing call sites; repointed per theme.
+    static int TEAL, MINT, DEEP;
+    static { applyPalette(false); }
+
+    /** mode: "system" | "light" | "dark". System follows the device night mode. */
+    static void applyTheme(Context c,String mode){
+        boolean d;
+        if("dark".equals(mode)) d=true;
+        else if("light".equals(mode)) d=false;
+        else d=(c.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        applyPalette(d);
+    }
+    private static void applyPalette(boolean d){
+        dark=d;
+        if(!d){
+            BG=0xFFF5F1E9; BG2=0xFFEEE9DF; SURFACE=0xFFFFFFFF;
+            ELEVATED=0xFFFAF8F4; MUTED_SURFACE=0xFFE9E3D8;
+            TEXT=0xFF292720; MUTED=0xFF716D63; FAINT=0xFF969084;
+            PRIMARY=0xFF8B735B; PRIMARY_PRESSED=0xFF725C47; ON_PRIMARY=0xFFFFFFFF;
+            SECONDARY=0xFFA5A58D; BORDER=0xFFE4DED3; DIVIDER=0xFFEBE6DD;
+            SUCCESS=0xFF477452; WARNING=0xFF9A6A2D; ERROR=0xFFB6534D; INFO=0xFF54758B;
+            SUCCESS_BG=0xFFE8F0E7; WARNING_BG=0xFFF5ECDD;
+            ERROR_BG=0xFFF6E8E5; INFO_BG=0xFFE8EFF2;
+        } else {
+            BG=0xFF191815; BG2=0xFF201E19; SURFACE=0xFF25221D;
+            ELEVATED=0xFF2C2822; MUTED_SURFACE=0xFF302C25;
+            TEXT=0xFFF1EDE5; MUTED=0xFFB1A99C; FAINT=0xFF898174;
+            PRIMARY=0xFFC8BBA8; PRIMARY_PRESSED=0xFFD8CFC1; ON_PRIMARY=0xFF191815;
+            SECONDARY=0xFFA5A58D; BORDER=0xFF39342C; DIVIDER=0xFF302C25;
+            SUCCESS=0xFF91B99A; WARNING=0xFFD7AE72; ERROR=0xFFDB8D84; INFO=0xFF91B3C7;
+            SUCCESS_BG=0xFF29362B; WARNING_BG=0xFF3B3021;
+            ERROR_BG=0xFF402A27; INFO_BG=0xFF28343B;
+        }
+        TEAL=PRIMARY; MINT=SECONDARY; DEEP=PRIMARY_PRESSED;
+    }
+    static boolean reducedMotion(Context c){
+        try{ return Settings.Global.getFloat(c.getContentResolver(),
+            Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f;
+        }catch(Exception e){ return false; }
+    }
+    static int lerp(int a,int b,float f){
+        f=Math.max(0f,Math.min(1f,f));
+        return Color.rgb(
+            (int)(Color.red(a)+(Color.red(b)-Color.red(a))*f),
+            (int)(Color.green(a)+(Color.green(b)-Color.green(a))*f),
+            (int)(Color.blue(a)+(Color.blue(b)-Color.blue(a))*f));
+    }
 
     static int dp(Context c,int v){
         return (int)(grid(v)*c.getResources().getDisplayMetrics().density);
     }
 
-    /** Layered glass: translucent vertical gradient + 1dp highlight edge. */
+    /** Radius tokens: cards 16, large/dialog 20, controls 12. Legacy radii map onto them. */
+    static int radius(int legacy){ return legacy>=28?20:legacy>=20?16:12; }
+    /** Flat card: solid surface + thin border, no glass, no gradient. */
     static GradientDrawable glass(Context c,int radiusDp){
-        GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xE61B2926,0xD9111B19});
-        g.setCornerRadius(dp(c,radiusDp));
-        g.setStroke(Math.max(1,dp(c,1)/2),0x335EEAD4);
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(SURFACE); g.setCornerRadius(dp(c,radius(radiusDp)));
+        g.setStroke(Math.max(1,dp(c,1)/2),BORDER);
         return g;
     }
-    /** Recessed glass (inputs, chips, stat cards). */
+    /** Recessed surface (inputs, chips, stat cards). */
     static GradientDrawable glassDeep(Context c,int radiusDp){
-        GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xCC0D1715,0xCC0A1210});
-        g.setCornerRadius(dp(c,radiusDp));
-        g.setStroke(Math.max(1,dp(c,1)/2),0x245EEAD4);
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(ELEVATED); g.setCornerRadius(dp(c,radius(radiusDp)));
+        g.setStroke(Math.max(1,dp(c,1)/2),BORDER);
         return g;
     }
-    /** Primary action: teal→mint gradient with soft top highlight. */
+    /** Primary action: solid taupe (sand in dark), no gradient. */
     static GradientDrawable primary(Context c,int radiusDp){
-        GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            new int[]{TEAL,MINT});
-        g.setCornerRadius(dp(c,radiusDp));
-        g.setStroke(Math.max(1,dp(c,1)/2),0x66FFFFFF);
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(PRIMARY); g.setCornerRadius(dp(c,12));
         return g;
     }
-    /** App background: deep ambient vertical wash. */
+    /** App background: warm ivory / warm charcoal, flat. */
     static GradientDrawable ambientBg(){
-        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xFF0A1512,BG,0xFF050908});
+        GradientDrawable g=new GradientDrawable(); g.setColor(BG); return g;
     }
 
     /** Press micro-interaction: quick scale-down, spring back (React Bits feel). */
@@ -86,7 +140,7 @@ final class Ui {
         v.setOnTouchListener((view,ev)->{
             switch(ev.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
-                    view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start(); break;
+                    if(!reducedMotion(view.getContext())) view.animate().scaleX(0.98f).scaleY(0.98f).setDuration(100).start(); break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     view.animate().scaleX(1f).scaleY(1f).setDuration(160)
@@ -98,9 +152,10 @@ final class Ui {
 
     /** Card entrance: fade + rise, staggered by index. */
     static void enter(View v,int index){
-        v.setAlpha(0f); v.setTranslationY(24f);
+        if(reducedMotion(v.getContext())) return;
+        v.setAlpha(0f); v.setTranslationY(16f);
         v.animate().alpha(1f).translationY(0f)
-            .setStartDelay(Math.min(index,8)*45L).setDuration(320)
+            .setStartDelay(Math.min(index,8)*35L).setDuration(240)
             .setInterpolator(new DecelerateInterpolator()).start();
     }
 
@@ -108,7 +163,8 @@ final class Ui {
     static void countUp(TextView t,long target,String suffix){
         Object prev=t.getTag();
         if(prev instanceof ValueAnimator) ((ValueAnimator)prev).cancel();
-        if(target<=0){ t.setText("0"+suffix); return; }
+        if(target<=0||reducedMotion(t.getContext())){
+            t.setText(String.format(java.util.Locale.US,"%,d",target)+suffix); return; }
         ValueAnimator a=ValueAnimator.ofFloat(0f,1f);
         t.setTag(a);
         a.setDuration(700); a.setInterpolator(new DecelerateInterpolator());
@@ -120,61 +176,20 @@ final class Ui {
     }
 
     /**
-     * Full-bleed hero with ambient light: slow aurora radial glows + a periodic
-     * shine sweep, drawn on Canvas behind the hero content. Animation pauses
-     * automatically when detached/off-screen; gradients are cheap (no blur).
+     * Calm editorial header (Warm Minimal): flat warm surface, one key
+     * number first, no ambient glow, aurora or shine sweep.
      */
     static class HeroView extends LinearLayout {
-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private ValueAnimator anim; private float phase=0f;
-
         HeroView(Context c){
-            super(c); setOrientation(VERTICAL); setWillNotDraw(false);
-            setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF0C201B,0xFF081310,BG}));
-        }
-        protected void onAttachedToWindow(){
-            super.onAttachedToWindow();
-            anim=ValueAnimator.ofFloat(0f,1f);
-            anim.setDuration(9000); anim.setRepeatCount(ValueAnimator.INFINITE);
-            anim.setRepeatMode(ValueAnimator.REVERSE);
-            anim.addUpdateListener(a->{ phase=(Float)a.getAnimatedValue(); invalidate(); });
-            anim.start();
-        }
-        protected void onDetachedFromWindow(){
-            if(anim!=null){ anim.cancel(); anim=null; }
-            super.onDetachedFromWindow();
-        }
-        protected void onDraw(Canvas cv){
-            super.onDraw(cv);
-            int w=getWidth(), h=getHeight(); if(w==0||h==0) return;
-            float d=getResources().getDisplayMetrics().density;
-            // ambient aurora glows drifting slowly
-            glow(cv,w*0.82f+phase*40*d,h*0.05f,w*0.75f,0x665EEAD4);
-            glow(cv,w*0.08f-phase*30*d,h*0.55f,w*0.65f,0x4034D399);
-            glow(cv,w*0.55f,h*1.05f,w*0.8f,0x2E0F766E);
-            // shine sweep across the hero
-            float sx=(phase*1.6f-0.3f)*w;
-            paint.setShader(new android.graphics.LinearGradient(sx-90*d,0,sx+90*d,0,
-                new int[]{0x00FFFFFF,0x14FFFFFF,0x00FFFFFF},
-                new float[]{0f,0.5f,1f},Shader.TileMode.CLAMP));
-            cv.drawRect(0,0,w,h,paint);
-            paint.setShader(null);
-        }
-        private void glow(Canvas cv,float x,float y,float r,int color){
-            paint.setShader(new RadialGradient(x,y,r,
-                new int[]{color,0x00000000},new float[]{0f,1f},Shader.TileMode.CLAMP));
-            cv.drawCircle(x,y,r,paint);
-            paint.setShader(null);
+            super(c); setOrientation(VERTICAL);
+            setBackgroundColor(BG);
         }
     }
 
-    /** Active-tab pill behind the bottom nav (slides with swipe progress). */
+    /** Selected-tab indicator: muted neutral tint, understated. */
     static GradientDrawable navIndicator(Context c){
         GradientDrawable g=new GradientDrawable();
-        g.setColor(0x2E2EE6B8);
-        g.setCornerRadius(dp(c,24));
-        g.setStroke(Math.max(1,dp(c,1)/2),0x405EEAD4);
+        g.setColor(MUTED_SURFACE); g.setCornerRadius(dp(c,16));
         return g;
     }
 
@@ -271,7 +286,7 @@ final class Ui {
                     cv.drawRoundRect(new RectF(7,3,17,21),2.5f,2.5f,stroke);
                     p.moveTo(10.5f,18.2f); p.lineTo(13.5f,18.2f); cv.drawPath(p,stroke); break;
                 case FOLDER_FILL: {
-                    fill.setColor(0xCC0E9F7A);
+                    fill.setColor(SECONDARY);
                     p.moveTo(2,9); p.lineTo(2,6); p.quadTo(2,4,4,4); p.lineTo(8.5f,4);
                     p.lineTo(10.5f,6.5f); p.lineTo(20,6.5f); p.quadTo(22,6.5f,22,8.5f);
                     p.lineTo(22,9); p.close(); cv.drawPath(p,fill);
@@ -279,10 +294,9 @@ final class Ui {
                     front.moveTo(2,9); front.lineTo(22,9); front.lineTo(20.4f,18.1f);
                     front.quadTo(20.1f,20,18.4f,20); front.lineTo(5.2f,20);
                     front.quadTo(3.6f,20,3.2f,18.5f); front.close();
-                    fill.setShader(new LinearGradient(2,9,22,20,
-                        new int[]{0xFF7DFFD4,0xFF0E9F7A},null,Shader.TileMode.CLAMP));
-                    cv.drawPath(front,fill); fill.setShader(null);
-                    stroke.setColor(0xFF03251C); stroke.setStrokeWidth(1.4f);
+                    fill.setColor(PRIMARY);
+                    cv.drawPath(front,fill);
+                    stroke.setColor(ON_PRIMARY); stroke.setStrokeWidth(1.4f);
                     p.reset();
                     p.moveTo(8.5f,13); p.lineTo(15.5f,13);
                     p.moveTo(13.5f,11); p.lineTo(15.5f,13); p.lineTo(13.5f,15);
@@ -320,7 +334,7 @@ final class Ui {
             animated=true;
             if(anim!=null) anim.cancel();
             anim=ValueAnimator.ofFloat(0f,target);
-            anim.setDuration(900); anim.setInterpolator(new DecelerateInterpolator());
+            anim.setDuration(reducedMotion(getContext())?0:700); anim.setInterpolator(new DecelerateInterpolator());
             anim.addUpdateListener(a->{ shown=(Float)a.getAnimatedValue(); invalidate(); });
             anim.start();
         }
@@ -341,14 +355,13 @@ final class Ui {
             float d=getResources().getDisplayMetrics().density;
             float strokeW=12*d, pad=strokeW/2f+2*d;
             RectF rect=new RectF(pad,pad,w-pad,h-pad);
-            // Calm ring (v1.1.2, user-approved preview): filled arc solid
-            // #0e9f7a, slightly darker/richer than pale unfilled #33544c.
-            // No gradient, glow or shimmer.
+            // Calm ring: filled taupe/sand arc, slightly darker/richer than
+            // the pale muted track. No gradient, glow or shimmer.
             paint.setStrokeWidth(strokeW); paint.setShader(null);
-            paint.setColor(0xFF33544C);
+            paint.setColor(MUTED_SURFACE);
             cv.drawArc(rect,0,360,false,paint);
             if(shown>0f){
-                paint.setColor(0xFF0E9F7A);
+                paint.setColor(PRIMARY);
                 cv.drawArc(rect,-90,Math.max(10f,360f*shown),false,paint);
             }
         }
@@ -554,6 +567,251 @@ final class Ui {
             ValueAnimator a=animator; animator=null;
             if(a!=null) a.cancel();
             recycleVelocity();
+            super.onDetachedFromWindow();
+        }
+    }
+
+    /**
+     * Toggle Squash (liquid toggle): custom switch whose thumb stretches
+     * horizontally and squashes vertically mid-travel, then settles with a
+     * spring overshoot. Tap or drag the thumb. Accessible as a Switch;
+     * reduced-motion makes it instant. Used for every toggle in the app.
+     */
+    static class SquashToggle extends View {
+        interface Listener { void onChanged(boolean on); }
+        private boolean checked=false;
+        private float pos=0f;          // 0 = off, 1 = on
+        private float stretch=0f;      // liquid squash amount 0..1
+        private Listener listener;
+        private ValueAnimator anim;
+        private float downX=0f, startPos=0f;
+        private boolean dragging=false, moved=false;
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float density;
+
+        SquashToggle(Context c){
+            super(c);
+            density=c.getResources().getDisplayMetrics().density;
+            setFocusable(true); setClickable(true);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+        boolean isChecked(){ return checked; }
+        void setOnChangedListener(Listener l){ listener=l; }
+        void setChecked(boolean on){ setChecked(on,false); }
+        void setChecked(boolean on,boolean animate){
+            boolean changed=checked!=on;
+            checked=on;
+            if(anim!=null){ anim.cancel(); anim=null; }
+            if(animate&&isAttachedToWindow()&&!reducedMotion(getContext())){
+                float from=pos, to=on?1f:0f;
+                anim=ValueAnimator.ofFloat(from,to);
+                anim.setDuration(340);
+                anim.setInterpolator(new android.view.animation.OvershootInterpolator(1.6f));
+                anim.addUpdateListener(a->{
+                    float v=(Float)a.getAnimatedValue();
+                    // Liquid: stretch peaks mid-travel, settles at the ends.
+                    float travel=Math.abs(to-from)<0.01f?0f
+                        :Math.abs(v-from)/Math.abs(to-from);
+                    stretch=(float)Math.sin(Math.PI*Math.min(1f,travel));
+                    pos=Math.max(-0.06f,Math.min(1.06f,v));
+                    invalidate();
+                });
+                anim.addListener(new android.animation.AnimatorListenerAdapter(){
+                    public void onAnimationEnd(android.animation.Animator a){
+                        if(anim==a){ anim=null; pos=checked?1f:0f; stretch=0f; invalidate(); }
+                    }
+                });
+                anim.start();
+            } else { pos=on?1f:0f; stretch=0f; invalidate(); }
+            if(changed) sendAccessibilityEvent(
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED);
+        }
+        private void toggle(){
+            setChecked(!checked,true);
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            if(listener!=null) listener.onChanged(checked);
+        }
+        public boolean performClick(){
+            super.performClick(); toggle(); return true;
+        }
+        public boolean onTouchEvent(MotionEvent ev){
+            float trackW=52*density;
+            switch(ev.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    downX=ev.getX(); startPos=pos; dragging=true; moved=false;
+                    if(getParent()!=null)
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if(!dragging) return true;
+                    float dx=ev.getX()-downX;
+                    if(Math.abs(dx)>6*density) moved=true;
+                    if(moved){
+                        if(anim!=null){ anim.cancel(); anim=null; }
+                        pos=Math.max(0f,Math.min(1f,startPos+dx/(trackW-26*density)));
+                        stretch=0.55f; // thumb elongates while dragged
+                        invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    dragging=false;
+                    if(!moved){ performClick(); }
+                    else {
+                        boolean on=pos>0.5f;
+                        boolean changed=on!=checked;
+                        setChecked(on,true);
+                        if(changed){
+                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                            if(listener!=null) listener.onChanged(checked);
+                        }
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    dragging=false; setChecked(checked,true); return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+        protected void onMeasure(int wSpec,int hSpec){
+            // 56x48dp: visual track 52x30 centred in a 48dp touch target.
+            setMeasuredDimension((int)(56*density),(int)(48*density));
+        }
+        protected void onDraw(Canvas cv){
+            float trackW=52*density, trackH=30*density;
+            float left=(getWidth()-trackW)/2f, top=(getHeight()-trackH)/2f;
+            float clamped=Math.max(0f,Math.min(1f,pos));
+            // Track morphs muted -> taupe/sand as the thumb travels.
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(lerp(MUTED_SURFACE,PRIMARY,clamped));
+            cv.drawRoundRect(new RectF(left,top,left+trackW,top+trackH),
+                trackH/2f,trackH/2f,paint);
+            if(clamped<0.02f){ // thin border keeps the off state visible on ivory
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(density);
+                paint.setColor(BORDER);
+                cv.drawRoundRect(new RectF(left,top,left+trackW,top+trackH),
+                    trackH/2f,trackH/2f,paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            // Thumb: circle that stretches wide + squashes flat (liquid).
+            float thumb=24*density;
+            float tw=thumb+stretch*13*density;
+            float th=thumb-stretch*5*density;
+            float travel=trackW-6*density-thumb;
+            float cx=left+3*density+thumb/2f+travel*pos;
+            // Keep the stretched thumb inside the track at the ends.
+            cx=Math.max(left+tw/2f+2*density,
+                 Math.min(left+trackW-tw/2f-2*density,cx));
+            float cy=getHeight()/2f;
+            paint.setColor(dark?0xFF191815:0xFFFFFFFF);
+            if(clamped>0.5f&&!dark) paint.setColor(0xFFFFFFFF);
+            cv.drawRoundRect(new RectF(cx-tw/2f,cy-th/2f,cx+tw/2f,cy+th/2f),
+                th/2f,th/2f,paint);
+        }
+        public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info){
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setClassName("android.widget.Switch");
+            info.setCheckable(true); info.setChecked(checked);
+        }
+        protected void onDetachedFromWindow(){
+            if(anim!=null){ anim.cancel(); anim=null; }
+            super.onDetachedFromWindow();
+        }
+    }
+
+    /** Label + SquashToggle row (replaces checkboxes in forms). */
+    static class CheckRow extends LinearLayout {
+        private final SquashToggle toggle;
+        CheckRow(Context c,String label,boolean value){
+            super(c); setOrientation(HORIZONTAL);
+            setGravity(android.view.Gravity.CENTER_VERTICAL);
+            setPadding(0,dp(c,S1),0,dp(c,S1));
+            TextView t=new TextView(c); t.setText(label); t.setTextSize(BODY);
+            t.setTextColor(TEXT);
+            addView(t,new LinearLayout.LayoutParams(0,-2,1f));
+            toggle=new SquashToggle(c); toggle.setChecked(value);
+            toggle.setContentDescription(label);
+            addView(toggle);
+            setOnClickListener(v->toggle.performClick());
+        }
+        boolean isChecked(){ return toggle.isChecked(); }
+    }
+
+    /**
+     * Hold to Confirm: destructive actions need a deliberate press-and-hold
+     * (~1.2s). A fill sweeps across while holding; releasing early cancels
+     * and the fill drains back. Completion fires haptics + the action once.
+     */
+    static class HoldButton extends Button {
+        static final long HOLD_MS=1200;
+        private Runnable action;
+        private float progress=0f;
+        private ValueAnimator anim;
+        private boolean fired=false;
+        private final Paint fillPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        HoldButton(Context c,String label){
+            super(c);
+            setText(label); setAllCaps(false); setTextSize(BODY);
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            setTextColor(ERROR);
+            GradientDrawable bg=new GradientDrawable();
+            bg.setColor(ERROR_BG); bg.setCornerRadius(dp(c,12));
+            bg.setStroke(Math.max(1,dp(c,1)/2),ERROR);
+            setBackground(bg);
+            setMinHeight(dp(c,S7));
+            setPadding(dp(c,S4),dp(c,S2),dp(c,S4),dp(c,S2));
+            setContentDescription(label+". Press and hold to confirm.");
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+        void setHoldAction(Runnable r){ action=r; }
+        public boolean onTouchEvent(MotionEvent ev){
+            switch(ev.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    fired=false; startHold(); return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if(!fired) cancelHold();
+                    return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+        private void startHold(){
+            if(anim!=null) anim.cancel();
+            anim=ValueAnimator.ofFloat(progress,1f);
+            anim.setDuration((long)(HOLD_MS*(1f-progress)));
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a->{ progress=(Float)a.getAnimatedValue(); invalidate(); });
+            anim.addListener(new android.animation.AnimatorListenerAdapter(){
+                public void onAnimationEnd(android.animation.Animator a){
+                    if(anim!=a||progress<0.999f) return;
+                    anim=null; fired=true; progress=0f; invalidate();
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    if(action!=null) action.run();
+                }
+            });
+            anim.start();
+        }
+        private void cancelHold(){
+            if(anim!=null){ anim.cancel(); anim=null; }
+            if(progress<=0f) return;
+            ValueAnimator back=ValueAnimator.ofFloat(progress,0f);
+            back.setDuration(180);
+            back.addUpdateListener(a->{ progress=(Float)a.getAnimatedValue(); invalidate(); });
+            anim=back; back.start();
+        }
+        protected void onDraw(Canvas cv){
+            if(progress>0f){
+                float r=12*getResources().getDisplayMetrics().density;
+                fillPaint.setColor((ERROR&0x00FFFFFF)|0x55000000);
+                cv.save();
+                Path clip=new Path();
+                clip.addRoundRect(new RectF(0,0,getWidth(),getHeight()),r,r,Path.Direction.CW);
+                cv.clipPath(clip);
+                cv.drawRect(0,0,getWidth()*progress,getHeight(),fillPaint);
+                cv.restore();
+            }
+            super.onDraw(cv);
+        }
+        protected void onDetachedFromWindow(){
+            if(anim!=null){ anim.cancel(); anim=null; }
             super.onDetachedFromWindow();
         }
     }
