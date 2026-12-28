@@ -12,6 +12,6 @@
 | **Activity** | Sync status + recent changes, type/date filter, date-wise dropdowns, tap error → plain-language reason |
 | **Pair options** | Exclude hidden/subfolders, delete empty subfolders, include/exclude globs (`* ** ? [abc] {a,b}`), OFF = nothing uploads |
 | **Safety** | Hold-to-confirm deletes, one tap = one sync, per-file retry, resumable uploads, parallel transfers (default 4, up to 8) |
-| **Design** | Warm Minimal: ivory/taupe/sage light, warm-charcoal dark, System/Light/Dark, liquid squash toggles, swipe tabs |
+| **Design** | Earthy Minimal: deep green/sage/sand/terracotta on cream light, deep-green dark, System/Light/Dark, liquid squash toggles, swipe tabs |
 
 Screenshots: coming soon — real device shots only, no mockups.

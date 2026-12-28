@@ -6,17 +6,19 @@
 
 **Fast, private, automatic sync for Android — phone → your cloud. No middleman servers.**
 
-[![Release](https://img.shields.io/github/v/release/anas-ike/Autosync?style=flat-square&color=8B735B&label=release)](https://github.com/anas-ike/Autosync/releases)
-[![Downloads](https://img.shields.io/github/downloads/anas-ike/Autosync/total?style=flat-square&color=A5A58D)](https://github.com/anas-ike/Autosync/releases)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-A5A58D?style=flat-square&logo=android&logoColor=white)](docs/faq.md)
-[![Java](https://img.shields.io/badge/Java-no%20Gradle-292720?style=flat-square&logo=openjdk&logoColor=white)](docs/building.md)
-[![Website](https://img.shields.io/badge/autosync.lightsout.in-C8BBA8?style=flat-square)](https://autosync.lightsout.in)
-[![License: MIT](https://img.shields.io/badge/License-MIT-8B735B?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/anas-ike/Autosync?style=flat-square&color=2E3A2F&label=release)](https://github.com/anas-ike/Autosync/releases)
+[![Downloads](https://img.shields.io/github/downloads/anas-ike/Autosync/total?style=flat-square&color=6B7F5B)](https://github.com/anas-ike/Autosync/releases)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-6B7F5B?style=flat-square&logo=android&logoColor=white)](docs/faq.md)
+[![Java](https://img.shields.io/badge/Java-no%20Gradle-2E3A2F?style=flat-square&logo=openjdk&logoColor=white)](docs/building.md)
+[![Website](https://img.shields.io/badge/autosync.lightsout.in-C96F4F?style=flat-square)](https://autosync.lightsout.in)
+[![License: MIT](https://img.shields.io/badge/License-MIT-C96F4F?style=flat-square)](LICENSE)
 
 [**⬇ Download APK**](https://github.com/anas-ike/Autosync/releases/latest) ·
 [**🌐 Website**](https://autosync.lightsout.in) ·
 [**📖 Guide**](https://autosync.lightsout.in/guide) ·
 [**🔒 Privacy**](https://autosync.lightsout.in/privacy)
+
+![Earthy palette](https://img.shields.io/badge/Earthy-2E3A2F?style=flat-square) ![Sage](https://img.shields.io/badge/Sage-6B7F5B?style=flat-square) ![Sand](https://img.shields.io/badge/Sand-D9C9B2?style=flat-square) ![Terracotta](https://img.shields.io/badge/Terracotta-C96F4F?style=flat-square) ![Cream](https://img.shields.io/badge/Cream-F8F6EE?style=flat-square)
 
 </div>
 
@@ -28,7 +30,7 @@
 | 🔒 **Private** | Device → cloud directly. No servers, ads, analytics. Keystore-encrypted credentials. |
 | ⚡ **Fast & light** | Parallel transfers, resumable chunks, live speed/ETA. Plain Java, APK < 1 MB. |
 | 🔍 **Scan first** | Preview what's already there, what uploads/downloads/deletes — skip the rest. |
-| 🎨 **Warm Minimal** | Ivory/taupe/sage + warm-charcoal dark, liquid toggles, hold-to-confirm deletes. |
+| 🌿 **Earthy Minimal** | Deep green, sage, sand & terracotta on cream + deep-green dark, liquid toggles, hold-to-confirm deletes. |
 | 🔁 **7 sync methods** | Two-way, upload/download, mirror, then-delete — per folder pair. |
 
 **Providers:** Google Drive · OneDrive · Dropbox · Box · pCloud · Yandex · Nextcloud/WebDAV · SFTP · FTP/FTPS · SMB — [details & status](docs/providers.md)
