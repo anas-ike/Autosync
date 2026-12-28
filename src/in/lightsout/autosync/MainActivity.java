@@ -553,15 +553,18 @@ public class MainActivity extends Activity {
         }
         parent.addView(track);
     }
-    View homeTile(String value,String label,String sub,Runnable onTap){
+    View homeTile(String value,String label,String sub,int accent,Runnable onTap){
         LinearLayout t=new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL);
         t.setBackground(Ui.glass(this,16)); t.setElevation(0);
         t.setPadding(dp(Ui.S3),dp(Ui.S3),dp(Ui.S3),dp(Ui.S3));
         t.setContentDescription(label+": "+value+". "+sub);
-        TextView v=text(value,20,TEXT,true); v.setSingleLine(true);
+        View dot=new View(this); dot.setBackground(round(accent,4));
+        LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(dp(Ui.S5),dp(Ui.S1));
+        dlp.bottomMargin=dp(Ui.S2); dot.setLayoutParams(dlp); t.addView(dot);
+        TextView v=text(value,20,accent,true); v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END); t.addView(v);
         t.addView(text(label,15,MUTED,false));
-        TextView s=text(sub,12,TEAL,false); s.setSingleLine(true);
+        TextView s=text(sub,12,accent,false); s.setSingleLine(true);
         s.setEllipsize(android.text.TextUtils.TruncateAt.END); t.addView(s);
         Ui.pressable(t);
         t.setOnClickListener(x->onTap.run());
@@ -718,9 +721,9 @@ public class MainActivity extends Activity {
         LinearLayout tileRow1=new LinearLayout(this); tileRow1.setOrientation(LinearLayout.HORIZONTAL);
         tileRow1.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),0);
         View t1=homeTile(String.valueOf(pairs.size()),"Folder pairs",
-            enabled+" on",()->show("Folders"));
+            enabled+" on",Ui.accentAt(0),()->show("Folders"));
         View t2=homeTile(String.valueOf(accounts.size()),"Accounts",
-            accounts.isEmpty()?"Add one":"Connected",()->show("More"));
+            accounts.isEmpty()?"Add one":"Connected",Ui.accentAt(1),()->show("More"));
         tileRow1.addView(t1,new LinearLayout.LayoutParams(0,-2,1f));
         LinearLayout.LayoutParams t2lp=new LinearLayout.LayoutParams(0,-2,1f);
         t2lp.leftMargin=dp(Ui.S2); tileRow1.addView(t2,t2lp);
@@ -728,9 +731,9 @@ public class MainActivity extends Activity {
         LinearLayout tileRow2=new LinearLayout(this); tileRow2.setOrientation(LinearLayout.HORIZONTAL);
         tileRow2.setPadding(dp(Ui.S3),dp(Ui.S2),dp(Ui.S3),dp(Ui.S2));
         View t3=homeTile(nextSyncLabel(st,s),"Next sync",
-            s.autosync?"every "+s.intervalMinutes+" min":"Autosync off",()->show("More"));
+            s.autosync?"every "+s.intervalMinutes+" min":"Autosync off",Ui.accentAt(2),()->show("More"));
         View t4=homeTile(String.valueOf(s.parallelTransfers),"Parallel uploads",
-            "at once",()->show("More"));
+            "at once",Ui.accentAt(3),()->show("More"));
         tileRow2.addView(t3,new LinearLayout.LayoutParams(0,-2,1f));
         LinearLayout.LayoutParams t4lp=new LinearLayout.LayoutParams(0,-2,1f);
         t4lp.leftMargin=dp(Ui.S2); tileRow2.addView(t4,t4lp);
@@ -747,14 +750,14 @@ public class MainActivity extends Activity {
             if(sz[0]>maxFolder) maxFolder=sz[0];
         }
         folderSizes.sort((a,b)->Long.compare((Long)b[1],(Long)a[1]));
-        boolean anyFolder=false;
+        boolean anyFolder=false; int folderBar=0;
         for(Object[] e:folderSizes){
             long bytes=(Long)e[1]; if(bytes<=0) continue;
             anyFolder=true;
             Models.Pair p=(Models.Pair)e[0];
             addBarRow(byFolder,p.name.isEmpty()?"Folder pair":p.name,
                 fmtBytes(bytes)+" · "+e[2]+" files",
-                maxFolder>0?(float)bytes/maxFolder:0f,TEAL);
+                maxFolder>0?(float)bytes/maxFolder:0f,Ui.accentAt(folderBar++));
         }
         if(!anyFolder)
             byFolder.addView(text(pairs.isEmpty()?"No folder pairs yet."
@@ -767,17 +770,19 @@ public class MainActivity extends Activity {
         if(accounts.isEmpty()){
             byAccount.addView(text("No account connected yet.",15,MUTED,false));
         }
+        int accountBar=0;
         for(Models.Account a:accounts){
+            int barColor=Ui.accentAt(accountBar++);
             long[] q=quotaOf(st,a);
             String info=st.optString("accountInfo_"+a.id,"");
             String label=a.provider+" · "+(info.isEmpty()?a.label():info);
             if(q[0]>=0&&q[1]>0)
                 addBarRow(byAccount,label,fmtBytes(q[0])+" / "+fmtBytes(q[1])
-                    +" · "+Math.round(100f*q[0]/q[1])+"%",(float)q[0]/q[1],Ui.SECONDARY);
+                    +" · "+Math.round(100f*q[0]/q[1])+"%",(float)q[0]/q[1],barColor);
             else if(q[0]>=0)
-                addBarRow(byAccount,label,fmtBytes(q[0])+" used",0f,Ui.SECONDARY);
+                addBarRow(byAccount,label,fmtBytes(q[0])+" used",0f,barColor);
             else
-                addBarRow(byAccount,label,"Sync once to read quota",0f,Ui.SECONDARY);
+                addBarRow(byAccount,label,"Sync once to read quota",0f,barColor);
         }
         content.addView(byAccount);
 
@@ -2019,6 +2024,7 @@ public class MainActivity extends Activity {
                     :"Try a different name, or clear the search.",false);
             return;
         }
+        int selectorRow=0;
         for(Remote.Entry e:shown){
             final String path=e.path;
             LinearLayout rowView=selectorCardRow();
@@ -2026,7 +2032,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.bottomMargin=dp(Ui.S2); rowView.setLayoutParams(lp);
             rowView.addView(selectorIconTile(Ui.IconView.FOLDER_FILL,TEAL,44,28,
-                Ui.MUTED_SURFACE));
+                Ui.lerp(Ui.MUTED_SURFACE,Ui.accentAt(selectorRow++),0.35f)));
             LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams cLp=new LinearLayout.LayoutParams(0,-2,1f);
             cLp.leftMargin=dp(Ui.S3); col.setLayoutParams(cLp);

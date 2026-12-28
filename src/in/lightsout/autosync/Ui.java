@@ -26,11 +26,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Design system (v1.2.0) — Warm Minimal, approved preview.
- * Warm editorial minimalism: ivory/taupe/sage light theme, warm charcoal
- * dark theme, flat cards with thin borders, 8-point grid, four-step type
- * scale, original hand-drawn icons. No glass, neon, gradients or ambient
- * glow. Tokens are semantic and mutable so System/Light/Dark repoints every
+ * Design system (v1.2.3) — Earthy Minimal, approved preview.
+ * Deep green #2E3A2F, sage #6B7F5B, sand #D9C9B2, terracotta #C96F4F,
+ * cream #F8F6EE; dark green-charcoal. Flat cards, thin borders, 8-point
+ * grid, four-step type scale, original hand-drawn icons, multi-colour
+ * accents rotated across tiles/icons/bars. Tokens are semantic and mutable
+ * so System/Light/Dark repoints every
  * component without touching screens. Native Java only: no AndroidX/Material.
  */
 final class Ui {
@@ -50,10 +51,10 @@ final class Ui {
         return CAPTION;
     }
 
-    // ---- Warm Minimal semantic tokens (set by applyTheme) ----
+    // ---- Earthy Minimal semantic tokens (set by applyTheme) ----
     static boolean dark=false;
     static int BG, BG2, SURFACE, ELEVATED, MUTED_SURFACE, TEXT, MUTED, FAINT,
-        PRIMARY, PRIMARY_PRESSED, ON_PRIMARY, SECONDARY, BORDER, DIVIDER,
+        PRIMARY, PRIMARY_PRESSED, ON_PRIMARY, SECONDARY, ACCENT, SAND, BORDER, DIVIDER,
         SUCCESS, WARNING, ERROR, INFO, SUCCESS_BG, WARNING_BG, ERROR_BG, INFO_BG;
     // Legacy aliases kept for existing call sites; repointed per theme.
     static int TEAL, MINT, DEEP;
@@ -71,25 +72,32 @@ final class Ui {
     private static void applyPalette(boolean d){
         dark=d;
         if(!d){
-            BG=0xFFF5F1E9; BG2=0xFFEEE9DF; SURFACE=0xFFFFFFFF;
-            ELEVATED=0xFFFAF8F4; MUTED_SURFACE=0xFFE9E3D8;
-            TEXT=0xFF292720; MUTED=0xFF716D63; FAINT=0xFF969084;
-            PRIMARY=0xFF8B735B; PRIMARY_PRESSED=0xFF725C47; ON_PRIMARY=0xFFFFFFFF;
-            SECONDARY=0xFFA5A58D; BORDER=0xFFE4DED3; DIVIDER=0xFFEBE6DD;
-            SUCCESS=0xFF477452; WARNING=0xFF9A6A2D; ERROR=0xFFB6534D; INFO=0xFF54758B;
-            SUCCESS_BG=0xFFE8F0E7; WARNING_BG=0xFFF5ECDD;
-            ERROR_BG=0xFFF6E8E5; INFO_BG=0xFFE8EFF2;
+            BG=0xFFF8F6EE; BG2=0xFFF1EAD9; SURFACE=0xFFFFFDF7;
+            ELEVATED=0xFFF3EEE1; MUTED_SURFACE=0xFFE9DFCE;
+            TEXT=0xFF2E3A2F; MUTED=0xFF5F6B5A; FAINT=0xFF8A927F;
+            PRIMARY=0xFF2E3A2F; PRIMARY_PRESSED=0xFF22301F; ON_PRIMARY=0xFFF8F6EE;
+            SECONDARY=0xFF6B7F5B; ACCENT=0xFFC96F4F; SAND=0xFFD9C9B2;
+            BORDER=0xFFE3D9C6; DIVIDER=0xFFECE3D2;
+            SUCCESS=0xFF4C7A4F; WARNING=0xFFB07A2E; ERROR=0xFFB6534D; INFO=0xFF54758B;
+            SUCCESS_BG=0xFFE6EFE3; WARNING_BG=0xFFF5ECDD;
+            ERROR_BG=0xFFF8E9E2; INFO_BG=0xFFE8EFF2;
         } else {
-            BG=0xFF191815; BG2=0xFF201E19; SURFACE=0xFF25221D;
-            ELEVATED=0xFF2C2822; MUTED_SURFACE=0xFF302C25;
-            TEXT=0xFFF1EDE5; MUTED=0xFFB1A99C; FAINT=0xFF898174;
-            PRIMARY=0xFFC8BBA8; PRIMARY_PRESSED=0xFFD8CFC1; ON_PRIMARY=0xFF191815;
-            SECONDARY=0xFFA5A58D; BORDER=0xFF39342C; DIVIDER=0xFF302C25;
-            SUCCESS=0xFF91B99A; WARNING=0xFFD7AE72; ERROR=0xFFDB8D84; INFO=0xFF91B3C7;
-            SUCCESS_BG=0xFF29362B; WARNING_BG=0xFF3B3021;
+            BG=0xFF1C241E; BG2=0xFF222B24; SURFACE=0xFF263028;
+            ELEVATED=0xFF2E3A2F; MUTED_SURFACE=0xFF354236;
+            TEXT=0xFFF8F6EE; MUTED=0xFFCFC6B2; FAINT=0xFF9AA58F;
+            PRIMARY=0xFFD9C9B2; PRIMARY_PRESSED=0xFFE7DAC4; ON_PRIMARY=0xFF2E3A2F;
+            SECONDARY=0xFF9DB48A; ACCENT=0xFFD98A68; SAND=0xFFD9C9B2;
+            BORDER=0xFF3B483D; DIVIDER=0xFF334033;
+            SUCCESS=0xFFA9C292; WARNING=0xFFD7AE72; ERROR=0xFFDB8D84; INFO=0xFF91B3C7;
+            SUCCESS_BG=0xFF2C3D2C; WARNING_BG=0xFF3B3021;
             ERROR_BG=0xFF402A27; INFO_BG=0xFF28343B;
         }
         TEAL=PRIMARY; MINT=SECONDARY; DEEP=PRIMARY_PRESSED;
+    }
+    /** Multi-colour rotation: deep green/sand, sage, terracotta, sand. */
+    static int accentAt(int i){
+        int[] c={PRIMARY,SECONDARY,ACCENT,dark?SAND:0xFFB49B78};
+        return c[((i%c.length)+c.length)%c.length];
     }
     static boolean reducedMotion(Context c){
         try{ return Settings.Global.getFloat(c.getContentResolver(),
@@ -124,13 +132,16 @@ final class Ui {
         g.setStroke(Math.max(1,dp(c,1)/2),BORDER);
         return g;
     }
-    /** Primary action: solid taupe (sand in dark), no gradient. */
+    /** Primary action: deep green (sand in dark), subtle earthy gradient. */
     static GradientDrawable primary(Context c,int radiusDp){
-        GradientDrawable g=new GradientDrawable();
-        g.setColor(PRIMARY); g.setCornerRadius(dp(c,12));
+        GradientDrawable g=new GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            dark?new int[]{PRIMARY,PRIMARY_PRESSED}
+                :new int[]{PRIMARY,SECONDARY});
+        g.setCornerRadius(dp(c,12));
         return g;
     }
-    /** App background: warm ivory / warm charcoal, flat. */
+    /** App background: cream / deep green-charcoal, flat. */
     static GradientDrawable ambientBg(){
         GradientDrawable g=new GradientDrawable(); g.setColor(BG); return g;
     }
@@ -176,7 +187,7 @@ final class Ui {
     }
 
     /**
-     * Calm editorial header (Warm Minimal): flat warm surface, one key
+     * Calm editorial header (Earthy Minimal): flat cream surface, one key
      * number first, no ambient glow, aurora or shine sweep.
      */
     static class HeroView extends LinearLayout {
@@ -294,9 +305,9 @@ final class Ui {
                     front.moveTo(2,9); front.lineTo(22,9); front.lineTo(20.4f,18.1f);
                     front.quadTo(20.1f,20,18.4f,20); front.lineTo(5.2f,20);
                     front.quadTo(3.6f,20,3.2f,18.5f); front.close();
-                    fill.setColor(PRIMARY);
+                    fill.setColor(ACCENT);
                     cv.drawPath(front,fill);
-                    stroke.setColor(ON_PRIMARY); stroke.setStrokeWidth(1.4f);
+                    stroke.setColor(0xFFF8F6EE); stroke.setStrokeWidth(1.4f);
                     p.reset();
                     p.moveTo(8.5f,13); p.lineTo(15.5f,13);
                     p.moveTo(13.5f,11); p.lineTo(15.5f,13); p.lineTo(13.5f,15);
@@ -355,14 +366,22 @@ final class Ui {
             float d=getResources().getDisplayMetrics().density;
             float strokeW=12*d, pad=strokeW/2f+2*d;
             RectF rect=new RectF(pad,pad,w-pad,h-pad);
-            // Calm ring: filled taupe/sand arc, slightly darker/richer than
-            // the pale muted track. No gradient, glow or shimmer.
+            // Earthy ring: multi-stop sweep deep green -> sage ->
+            // terracotta over a pale sand track. No glow or shimmer.
             paint.setStrokeWidth(strokeW); paint.setShader(null);
             paint.setColor(MUTED_SURFACE);
             cv.drawArc(rect,0,360,false,paint);
             if(shown>0f){
-                paint.setColor(PRIMARY);
+                android.graphics.SweepGradient sweep=
+                    new android.graphics.SweepGradient(w/2f,h/2f,
+                        new int[]{dark?SECONDARY:PRIMARY,SECONDARY,ACCENT,
+                            dark?SAND:PRIMARY},
+                        new float[]{0f,0.45f,0.8f,1f});
+                android.graphics.Matrix m=new android.graphics.Matrix();
+                m.setRotate(-90,w/2f,h/2f); sweep.setLocalMatrix(m);
+                paint.setShader(sweep);
                 cv.drawArc(rect,-90,Math.max(10f,360f*shown),false,paint);
+                paint.setShader(null);
             }
         }
     }
@@ -679,9 +698,9 @@ final class Ui {
             float trackW=52*density, trackH=30*density;
             float left=(getWidth()-trackW)/2f, top=(getHeight()-trackH)/2f;
             float clamped=Math.max(0f,Math.min(1f,pos));
-            // Track morphs muted -> taupe/sand as the thumb travels.
+            // Track morphs muted -> sage as the thumb travels.
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(lerp(MUTED_SURFACE,PRIMARY,clamped));
+            paint.setColor(lerp(MUTED_SURFACE,SECONDARY,clamped));
             cv.drawRoundRect(new RectF(left,top,left+trackW,top+trackH),
                 trackH/2f,trackH/2f,paint);
             if(clamped<0.02f){ // thin border keeps the off state visible on ivory
@@ -701,8 +720,7 @@ final class Ui {
             cx=Math.max(left+tw/2f+2*density,
                  Math.min(left+trackW-tw/2f-2*density,cx));
             float cy=getHeight()/2f;
-            paint.setColor(dark?0xFF191815:0xFFFFFFFF);
-            if(clamped>0.5f&&!dark) paint.setColor(0xFFFFFFFF);
+            paint.setColor(0xFFF8F6EE);
             cv.drawRoundRect(new RectF(cx-tw/2f,cy-th/2f,cx+tw/2f,cy+th/2f),
                 th/2f,th/2f,paint);
         }
