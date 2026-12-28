@@ -9,6 +9,8 @@ public interface Remote {
         /** Items inside a folder, -1 when the provider does not report it.
             Never guessed: only set from a real API field or count query. */
         public int childCount=-1; public boolean childCountCapped=false;
+        /** Selector: item count still loading (skeleton meta shown). */
+        public boolean metaPending=false;
         public Entry(String p,boolean d,long s,long m){ path=norm(p); dir=d; size=s; mtime=m; }
     }
     static String norm(String p){

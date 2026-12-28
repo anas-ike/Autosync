@@ -5,6 +5,8 @@ import android.app.Dialog;
 import android.content.*;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.content.res.ColorStateList;
 import android.net.Uri;
@@ -82,7 +84,7 @@ public class MainActivity extends Activity {
         refreshScheduled=false;
         if(root!=null) root.removeCallbacks(homeRefresh);
     }
-    private static final int REQ_TREE=10, REQ_KEY=11, REQ_NOTIF=12, REQ_DRIVE=13;
+    private static final int REQ_TREE=10, REQ_KEY=11, REQ_NOTIF=12, REQ_DRIVE=13, REQ_PROFILE=15;
     static final int REQ_GOOGLE_CONSENT=14;
 
     protected void onCreate(Bundle b){
@@ -201,14 +203,108 @@ public class MainActivity extends Activity {
         if(!suppressEnter) Ui.enter(c,enterIndex++);
         return c;
     }
-    /** Preview app head: sand avatar, hi/name, sage sync pill. */
+    // ---- Profile (v1.3.1): custom name/photo, else connected cloud ----
+    private Bitmap profileBmpCache; private long profileBmpStamp=-1;
+    java.io.File profilePhotoFile(){ return new java.io.File(getFilesDir(),"profile.jpg"); }
+    String profileName(){
+        String n=store.get("profileName").trim();
+        if(!n.isEmpty()) return n;
+        List<Models.Account> acc=store.accounts();
+        if(!acc.isEmpty()){
+            Models.Account a=acc.get(0);
+            if(!a.name.isEmpty()&&!a.name.contains("@")) return a.name;
+            String id=!a.googleAccount.isEmpty()?a.googleAccount:a.username;
+            if(id!=null&&id.contains("@")){
+                String local=id.substring(0,id.indexOf('@')).replaceAll("[._-]+"," ").trim();
+                if(!local.isEmpty())
+                    return Character.toUpperCase(local.charAt(0))+local.substring(1);
+            }
+        }
+        return "Lights";
+    }
+    Bitmap profileBitmap(){
+        java.io.File f=profilePhotoFile();
+        if(!f.exists()){ profileBmpCache=null; profileBmpStamp=-1; return null; }
+        if(profileBmpCache!=null&&profileBmpStamp==f.lastModified()) return profileBmpCache;
+        try{ profileBmpCache=BitmapFactory.decodeFile(f.getAbsolutePath());
+            profileBmpStamp=f.lastModified(); }catch(Exception e){ profileBmpCache=null; }
+        return profileBmpCache;
+    }
+    /** Round avatar: profile photo if set, else initial on sand. */
+    View avatarView(int sizeDp){
+        Bitmap bmp=profileBitmap();
+        if(bmp!=null){
+            ImageView iv=new ImageView(this);
+            iv.setImageBitmap(bmp); iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setClipToOutline(true);
+            iv.setOutlineProvider(new android.view.ViewOutlineProvider(){
+                public void getOutline(View v,android.graphics.Outline o){
+                    o.setOval(0,0,v.getWidth(),v.getHeight()); }});
+            iv.setContentDescription("Profile photo");
+            iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp),dp(sizeDp)));
+            return iv;
+        }
+        String n=profileName();
+        TextView av=text(n.isEmpty()?"L":n.substring(0,1).toUpperCase(Locale.US),
+            sizeDp>48?22:18,Ui.DEEP_GREEN,true);
+        av.setGravity(Gravity.CENTER);
+        GradientDrawable ag=new GradientDrawable(); ag.setShape(GradientDrawable.OVAL);
+        ag.setColor(Ui.SAND); av.setBackground(ag);
+        av.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp),dp(sizeDp)));
+        return av;
+    }
+    void profileEditor(){
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(selectorSurface(BG,34,true));
+        box.setPadding(dp(20),dp(14),dp(20),dp(24));
+        box.addView(text("Profile",24,TEXT,true));
+        box.addView(textF("Shown on Home. Stored only on this device.",13.5f,MUTED,true));
+        LinearLayout rowP=new LinearLayout(this); rowP.setOrientation(LinearLayout.HORIZONTAL);
+        rowP.setGravity(Gravity.CENTER_VERTICAL); rowP.setPadding(0,dp(16),0,dp(6));
+        rowP.addView(avatarView(64));
+        Button change=button(profileBitmap()==null?"Add photo":"Change photo",false);
+        LinearLayout.LayoutParams chLp=new LinearLayout.LayoutParams(-2,-2);
+        chLp.leftMargin=dp(14); rowP.addView(change,chLp);
+        if(profileBitmap()!=null){
+            Button remove=button("Remove",false); remove.setTextColor(Ui.TERRA_TEXT);
+            LinearLayout.LayoutParams rmLp=new LinearLayout.LayoutParams(-2,-2);
+            rmLp.leftMargin=dp(8); rowP.addView(remove,rmLp);
+            remove.setOnClickListener(v->{ profilePhotoFile().delete();
+                profileBmpCache=null; toast("Profile photo removed");
+                pageDirty[0]=true; show("More"); });
+        }
+        box.addView(rowP);
+        EditText nameIn=input("Your name",store.get("profileName"),false);
+        nameIn.setHint("Your name (blank = cloud account)");
+        box.addView(nameIn);
+        Button save=terraButton("Save profile");
+        save.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(56)));
+        box.addView(save);
+        Dialog d=new Dialog(this); d.setContentView(box);
+        if(d.getWindow()!=null){
+            d.getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+            d.getWindow().setGravity(Gravity.BOTTOM);
+        }
+        change.setOnClickListener(v->{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.setType("image/*"); i.addCategory(Intent.CATEGORY_OPENABLE);
+            try{ startActivityForResult(i,REQ_PROFILE); }catch(Exception e){
+                toast("No photo picker found"); }
+        });
+        save.setOnClickListener(v->{
+            store.put("profileName",nameIn.getText().toString().trim());
+            d.dismiss(); pageDirty[0]=true; show("More"); toast("Profile saved");
+        });
+        d.show();
+    }
+    /** Preview app head: profile avatar, hi/name, sage sync pill. */
     void appHead(String hi,String name,String pill){
         LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.HORIZONTAL);
         h.setGravity(Gravity.CENTER_VERTICAL); h.setPadding(dp(2),dp(8),dp(2),dp(16));
-        TextView av=text("L",18,Ui.DEEP_GREEN,true); av.setGravity(Gravity.CENTER);
-        GradientDrawable ag=new GradientDrawable(); ag.setShape(GradientDrawable.OVAL);
-        ag.setColor(Ui.SAND); av.setBackground(ag);
-        h.addView(av,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        h.addView(avatarView(44));
         LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams wlp=new LinearLayout.LayoutParams(0,-2,1f);
         wlp.leftMargin=dp(12); who.setLayoutParams(wlp);
@@ -697,6 +793,11 @@ public class MainActivity extends Activity {
         GradientDrawable bg=new GradientDrawable(); bg.setColor(BG);
         float r=dp(34); bg.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
         box.setBackground(bg); box.setPadding(dp(20),dp(12),dp(20),dp(22));
+        box.setOnApplyWindowInsetsListener((v,insets)->{
+            v.setPadding(dp(20),dp(12),dp(20),
+                dp(22)+insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         View grab=new View(this);
         GradientDrawable gg=new GradientDrawable(); gg.setColor(Ui.SAND);
         gg.setCornerRadius(dp(99)); grab.setBackground(gg);
@@ -784,7 +885,7 @@ public class MainActivity extends Activity {
         boolean running=SyncService.isRunning();
         int hour=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String greeting=hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
-        appHead(greeting,"Lights Autosync",
+        appHead(greeting,profileName(),
             running?"Syncing":accounts.isEmpty()?"Not connected":"Synced");
 
         long usedSum=0,totalSum=0; boolean anyUsed=false,anyTotal=false;
@@ -1890,6 +1991,9 @@ public class MainActivity extends Activity {
     private boolean selectorReady=false;
     private String selectorSelected=null; // child tapped to select (preview)
     private int selectorSeq=0;
+    // Listing cache: reopening a folder shows names instantly.
+    private static final java.util.Map<String,List<Remote.Entry>> selectorCache=
+        new java.util.HashMap<>();
 
     String selectorRootLabel(String provider){
         switch(provider){
@@ -2048,7 +2152,8 @@ public class MainActivity extends Activity {
         ScrollView sv=new ScrollView(this);
         selectorList=new LinearLayout(this); selectorList.setOrientation(LinearLayout.VERTICAL);
         sv.addView(selectorList,new ViewGroup.LayoutParams(-1,-2));
-        int listH=(int)(getResources().getDisplayMetrics().heightPixels*0.34);
+        int screenH=getResources().getDisplayMetrics().heightPixels;
+        int listH=Math.max(dp(120),Math.min((int)(screenH*0.34),screenH-dp(590)));
         box.addView(sv,new LinearLayout.LayoutParams(-1,listH));
 
         // Create new folder: dashed sand border, terracotta label (preview),
@@ -2107,8 +2212,8 @@ public class MainActivity extends Activity {
         box.addView(sel);
 
         selectorSelect=button("Select this folder",true);
-        selectorSelect.setMinHeight(dp(56));
-        LinearLayout.LayoutParams btnLp=new LinearLayout.LayoutParams(-1,-2);
+        selectorSelect.setMinHeight(dp(56)); selectorSelect.setSingleLine(true);
+        LinearLayout.LayoutParams btnLp=new LinearLayout.LayoutParams(-1,dp(56));
         btnLp.topMargin=dp(12); selectorSelect.setLayoutParams(btnLp);
         selectorSelect.setOnClickListener(v->{
             String chosen=selectorSelected!=null?selectorSelected:selectorCurrent;
@@ -2248,10 +2353,42 @@ public class MainActivity extends Activity {
             TextView name=text(Remote.name(path),15,TEXT,true);
             name.setSingleLine(true);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            TextView meta=textF(selectorMeta(e),12.5f,MUTED,true);
-            meta.setSingleLine(true);
-            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            col.addView(name); col.addView(meta);
+            col.addView(name);
+            if(e.metaPending){
+                // Names first: skeleton shimmer for quantity, date beside it.
+                LinearLayout metaRow=new LinearLayout(this);
+                metaRow.setOrientation(LinearLayout.HORIZONTAL);
+                metaRow.setGravity(Gravity.CENTER_VERTICAL);
+                metaRow.setPadding(0,dp(5),0,0);
+                View sk=new View(this);
+                sk.setBackground(Ui.solid(this,Ui.SAND_TINT,999));
+                metaRow.addView(sk,new LinearLayout.LayoutParams(dp(58),dp(10)));
+                if(!Ui.reducedMotion(this)){
+                    android.animation.ObjectAnimator sh=
+                        android.animation.ObjectAnimator.ofFloat(sk,"alpha",0.35f,1f);
+                    sh.setDuration(650);
+                    sh.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                    sh.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                    sh.start();
+                    sk.addOnAttachStateChangeListener(
+                        new View.OnAttachStateChangeListener(){
+                            public void onViewAttachedToWindow(View v){}
+                            public void onViewDetachedFromWindow(View v){ sh.cancel(); }
+                        });
+                }
+                if(e.mtime>0){
+                    TextView dt=textF("  •  "+new SimpleDateFormat(
+                        "MMM d, yyyy, h:mm a",Locale.US).format(new Date(e.mtime)),
+                        12.5f,MUTED,true);
+                    dt.setSingleLine(true); metaRow.addView(dt);
+                }
+                col.addView(metaRow);
+            } else {
+                TextView meta=textF(selectorMeta(e),12.5f,MUTED,true);
+                meta.setSingleLine(true);
+                meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col.addView(meta);
+            }
             rowView.addView(col);
             if(sel){
                 FrameLayout check=new FrameLayout(this);
@@ -2298,6 +2435,51 @@ public class MainActivity extends Activity {
             +(m.isEmpty()?"":"\n"+(m.length()>140?m.substring(0,140):m));
     }
 
+    void selectorSkeletonRows(){
+        selectorList.removeAllViews();
+        for(int i=0;i<6;i++){
+            LinearLayout rowView=new LinearLayout(this);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            rowView.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable rg=new GradientDrawable();
+            rg.setColor(CARD); rg.setCornerRadius(dp(20));
+            rg.setStroke(dp(1),Ui.BORDER); rowView.setBackground(rg);
+            rowView.setPadding(dp(14),dp(12),dp(14),dp(12));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            lp.bottomMargin=dp(9); rowView.addView(new Space(this));
+            rowView.setLayoutParams(lp);
+            View tile=new View(this);
+            tile.setBackground(Ui.solid(this,Ui.tintAt(i),14));
+            rowView.addView(tile,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            LinearLayout col=new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams cLp=new LinearLayout.LayoutParams(0,-2,1f);
+            cLp.leftMargin=dp(13); col.setLayoutParams(cLp);
+            View nameBar=new View(this);
+            nameBar.setBackground(Ui.solid(this,Ui.SAND_TINT,999));
+            col.addView(nameBar,new LinearLayout.LayoutParams(dp(120+((i*37)%70)),dp(13)));
+            View metaBar=new View(this);
+            metaBar.setBackground(Ui.solid(this,Ui.SAND_TINT,999));
+            LinearLayout.LayoutParams mbLp=new LinearLayout.LayoutParams(dp(170),dp(10));
+            mbLp.topMargin=dp(8); col.addView(metaBar,mbLp);
+            rowView.addView(col);
+            if(!Ui.reducedMotion(this)){
+                android.animation.ObjectAnimator sh=
+                    android.animation.ObjectAnimator.ofFloat(rowView,"alpha",0.45f,1f);
+                sh.setDuration(650); sh.setStartDelay(i*70L);
+                sh.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                sh.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                sh.start();
+                rowView.addOnAttachStateChangeListener(
+                    new View.OnAttachStateChangeListener(){
+                        public void onViewAttachedToWindow(View v){}
+                        public void onViewDetachedFromWindow(View v){ sh.cancel(); }
+                    });
+            }
+            selectorList.addView(rowView);
+        }
+    }
+
     void loadSelectorFolder(String path){
         selectorCurrent=Remote.norm(path);
         selectorSelected=null;
@@ -2305,39 +2487,46 @@ public class MainActivity extends Activity {
         if(selectorSearch!=null) selectorSearch.setText("");
         renderSelectorCrumb();
         selectorCount.setText("");
-        selectorSelect.setEnabled(false); selectorSelect.setAlpha(0.5f);
-        selectorList.removeAllViews();
-        LinearLayout loading=new LinearLayout(this); loading.setOrientation(LinearLayout.VERTICAL);
-        loading.setGravity(Gravity.CENTER_HORIZONTAL);
-        loading.setPadding(0,dp(Ui.S5),0,dp(Ui.S5));
-        ProgressBar bar=new ProgressBar(this); bar.setIndeterminate(true);
-        bar.setIndeterminateTintList(ColorStateList.valueOf(Ui.TERRA));
-        loading.addView(bar);
-        TextView lm=text("Loading folders…",15,MUTED,false);
-        lm.setPadding(0,dp(Ui.S2),0,0); loading.addView(lm);
-        selectorList.addView(loading);
         final int seq=++selectorSeq;
         final Models.Account account=selectorAccount;
         final String current=selectorCurrent;
+        final String cacheKey=account.id+"|"+current;
+        List<Remote.Entry> cached=selectorCache.get(cacheKey);
+        if(cached!=null){
+            selectorFolders=cached; selectorReady=true;
+            selectorSelect.setEnabled(true); selectorSelect.setAlpha(1f);
+            renderSelectorFolders();
+        } else {
+            selectorSelect.setEnabled(false); selectorSelect.setAlpha(0.5f);
+            selectorSkeletonRows();
+        }
         new Thread(()->{
             Remote remote=null;
             try{
                 remote=SyncEngine.remoteFor(account,store); remote.connect();
                 List<Remote.Entry> entries=remote.list(current);
                 List<Remote.Entry> folders=new ArrayList<>();
-                for(Remote.Entry e:entries) if(e.dir) folders.add(e);
+                for(Remote.Entry e:entries) if(e.dir){ e.metaPending=true; folders.add(e); }
                 folders.sort((a,b)->Remote.name(a.path)
                     .compareToIgnoreCase(Remote.name(b.path)));
-                try{ remote.fillChildCounts(folders); }catch(Exception ignored){}
+                selectorCache.put(cacheKey,folders);
+                // Names first — never block the list on count queries.
                 runOnUiThread(()->{
                     if(seq!=selectorSeq||selectorDialog==null||!selectorDialog.isShowing()) return;
                     selectorFolders=folders; selectorReady=true;
                     selectorSelect.setEnabled(true); selectorSelect.setAlpha(1f);
                     renderSelectorFolders();
                 });
+                try{ remote.fillChildCounts(folders); }catch(Exception ignored){}
+                for(Remote.Entry e:folders) e.metaPending=false;
+                runOnUiThread(()->{
+                    if(seq!=selectorSeq||selectorDialog==null||!selectorDialog.isShowing()) return;
+                    if(selectorFolders==folders) renderSelectorFolders();
+                });
             }catch(Exception e){
                 runOnUiThread(()->{
                     if(seq!=selectorSeq||selectorDialog==null||!selectorDialog.isShowing()) return;
+                    if(cached!=null) return; // keep showing cached names
                     selectorFolders=new ArrayList<>(); selectorReady=false;
                     selectorCount.setText("");
                     selectorStateRow("Could not load folders",selectorPlainError(e),true);
@@ -2389,14 +2578,11 @@ public class MainActivity extends Activity {
         // Profile
         LinearLayout profile=card(); profile.setOrientation(LinearLayout.HORIZONTAL);
         profile.setGravity(Gravity.CENTER_VERTICAL);
-        TextView av=text("L",22,Ui.DEEP_GREEN,true); av.setGravity(Gravity.CENTER);
-        GradientDrawable ag=new GradientDrawable(); ag.setShape(GradientDrawable.OVAL);
-        ag.setColor(Ui.SAND); av.setBackground(ag);
-        profile.addView(av,new LinearLayout.LayoutParams(dp(54),dp(54)));
+        profile.addView(avatarView(54));
         LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams wlp=new LinearLayout.LayoutParams(0,-2,1f);
         wlp.leftMargin=dp(14); who.setLayoutParams(wlp);
-        who.addView(text("Lights",17,TEXT,true));
+        who.addView(text(profileName(),17,TEXT,true));
         String sub=accounts.isEmpty()?"No cloud connected"
             :maskEmail(accounts.get(0).label())+" · Cloud connected";
         TextView subV=text(sub,13,MUTED,true);
@@ -2405,6 +2591,9 @@ public class MainActivity extends Activity {
         profile.addView(accounts.isEmpty()
             ?pillView("Not connected",Ui.TERRA_TINT,Ui.TERRA_TEXT)
             :pillView("Connected",Ui.SAGE_TINT,Ui.SAGE_TEXT));
+        profile.setContentDescription("Profile. Tap to edit name and photo.");
+        Ui.pressable(profile);
+        profile.setOnClickListener(v->profileEditor());
         content.addView(profile);
 
         // Accounts
@@ -2637,7 +2826,7 @@ public class MainActivity extends Activity {
         vwho.addView(text("Version",15,TEXT,true));
         vwho.addView(text("Earthy Minimal",12,MUTED,true));
         vrow.addView(vwho,new LinearLayout.LayoutParams(0,-2,1f));
-        vrow.addView(pillView("1.3.0",Ui.TERRA_TINT,Ui.TERRA_TEXT));
+        vrow.addView(pillView("1.3.1",Ui.TERRA_TINT,Ui.TERRA_TEXT));
         about.addView(vrow);
         content.addView(about);
     }
@@ -2993,6 +3182,27 @@ public class MainActivity extends Activity {
         }
         if(result!=RESULT_OK||data==null||data.getData()==null) return;
         Uri uri=data.getData();
+        if(request==REQ_PROFILE){
+            new Thread(()->{
+                try(InputStream in=getContentResolver().openInputStream(uri)){
+                    Bitmap bmp=BitmapFactory.decodeStream(in);
+                    if(bmp==null) throw new Exception("not an image");
+                    int side=Math.min(bmp.getWidth(),bmp.getHeight());
+                    Bitmap sq=Bitmap.createBitmap(bmp,(bmp.getWidth()-side)/2,
+                        (bmp.getHeight()-side)/2,side,side);
+                    Bitmap small=Bitmap.createScaledBitmap(sq,512,512,true);
+                    try(java.io.FileOutputStream out=
+                            new java.io.FileOutputStream(profilePhotoFile())){
+                        small.compress(Bitmap.CompressFormat.JPEG,88,out);
+                    }
+                    runOnUiThread(()->{ profileBmpCache=null; pageDirty[0]=true;
+                        show("More"); toast("Profile photo updated"); });
+                }catch(Exception e){
+                    runOnUiThread(()->toast("Could not use that photo"));
+                }
+            }).start();
+            return;
+        }
         if(request==REQ_TREE&&draftPair!=null){
             try{
                 getContentResolver().takePersistableUriPermission(uri,

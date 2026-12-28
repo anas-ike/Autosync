@@ -325,10 +325,12 @@ final class Ui {
                 case BLOCK:
                     cv.drawCircle(12,12,8.5f,stroke);
                     p.moveTo(6,6); p.lineTo(18,18); cv.drawPath(p,stroke); break;
-                case SYNC:
-                    stroke.setStrokeWidth(2.4f);
-                    cv.drawArc(new RectF(4,4,20,20),-40,300,false,stroke);
-                    p.moveTo(20,3); p.lineTo(20,7.5f); p.lineTo(15.5f,7.5f);
+                case SYNC: // two clean arcs, arrowheads on the arc ends
+                    stroke.setStrokeWidth(2.3f);
+                    cv.drawArc(new RectF(5,5,19,19),-60,240,false,stroke);
+                    cv.drawArc(new RectF(5,5,19,19),120,240,false,stroke);
+                    p.moveTo(19.2f,4.6f); p.lineTo(19.4f,9.2f); p.lineTo(14.9f,8.6f);
+                    p.moveTo(4.8f,19.4f); p.lineTo(4.6f,14.8f); p.lineTo(9.1f,15.4f);
                     cv.drawPath(p,stroke); break;
                 case SCAN: // search
                     stroke.setStrokeWidth(2.3f);
@@ -391,19 +393,19 @@ final class Ui {
                     p.lineTo(15.3f,13); p.lineTo(16.5f,18.5f); p.lineTo(12,15.8f);
                     p.lineTo(7.5f,18.5f); p.lineTo(8.7f,13); p.lineTo(4.5f,9.5f);
                     p.lineTo(10,9); p.close(); cv.drawPath(p,stroke); break;
-                case WIFI:
+                case WIFI: // arcs centred on the dot, tips inside the grid
                     stroke.setStrokeWidth(2.2f);
-                    cv.drawArc(new RectF(-2,-4.5f,26,23.5f),215,110,false,stroke);
-                    cv.drawArc(new RectF(2.5f,1,21.5f,20),215,110,false,stroke);
-                    cv.drawArc(new RectF(7,6.5f,17,16.5f),215,110,false,stroke);
-                    cv.drawCircle(12,19.4f,1.3f,fill); break;
+                    cv.drawArc(new RectF(1.5f,8.5f,22.5f,29.5f),218,104,false,stroke);
+                    cv.drawArc(new RectF(5,12,19,26),218,104,false,stroke);
+                    cv.drawArc(new RectF(8.5f,15.5f,15.5f,22.5f),218,104,false,stroke);
+                    cv.drawCircle(12,19.6f,1.4f,fill); break;
                 case BELL:
                     stroke.setStrokeWidth(2.2f);
                     p.moveTo(6,16); p.lineTo(6,11);
                     p.arcTo(new RectF(6,3,18,15),180,180,false);
                     p.lineTo(18,16); p.lineTo(19.5f,19); p.lineTo(4.5f,19); p.close();
                     cv.drawPath(p,stroke);
-                    cv.drawArc(new RectF(9.8f,18.8f,14.2f,23.2f),20,140,false,stroke); break;
+                    cv.drawArc(new RectF(10,17.6f,14,21.6f),25,130,false,stroke); break;
                 case SLIDERS:
                     stroke.setStrokeWidth(2.2f);
                     p.moveTo(4,7); p.lineTo(17,7); p.moveTo(4,12); p.lineTo(13,12);
@@ -476,15 +478,9 @@ final class Ui {
             paint.setColor(0x40D9C9B2); // sand 25% track on deep-green hero
             cv.drawArc(rect,0,360,false,paint);
             if(shown>0f){
-                android.graphics.SweepGradient sweep=
-                    new android.graphics.SweepGradient(w/2f,h/2f,
-                        new int[]{SAGE,SAND,TERRA,SAGE},
-                        new float[]{0f,0.55f,0.92f,1f});
-                android.graphics.Matrix m=new android.graphics.Matrix();
-                m.setRotate(-90,w/2f,h/2f); sweep.setLocalMatrix(m);
-                paint.setShader(sweep);
+                // Filled storage highlighted in terracotta (user request).
+                paint.setShader(null); paint.setColor(TERRA);
                 cv.drawArc(rect,-90,Math.max(10f,360f*shown),false,paint);
-                paint.setShader(null);
             }
         }
     }
