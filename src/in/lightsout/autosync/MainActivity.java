@@ -1880,7 +1880,7 @@ public class MainActivity extends Activity {
             }
         }).start();
     }
-    // ---- Sync overview (v1.3.2): 1:1 with approved scan-preview.html ----
+    // ---- Sync overview: 1:1 with approved scan-preview.html ----
     // Sheet: back + Sync overview + Folder pair · name + Ready/Review pill,
     // YOUR NEXT SYNC hero with cloud-upload ring, Sync activity segmented
     // bars (New/Matched/Deletions from the real scan), What's happening
@@ -3266,7 +3266,7 @@ public class MainActivity extends Activity {
         vwho.addView(text("Version",15,TEXT,true));
         vwho.addView(text("Earthy Minimal",12,MUTED,true));
         vrow.addView(vwho,new LinearLayout.LayoutParams(0,-2,1f));
-        vrow.addView(pillView("1.3.2",Ui.TERRA_TINT,Ui.TERRA_TEXT));
+        vrow.addView(pillView("1.0.0",Ui.TERRA_TINT,Ui.TERRA_TEXT));
         about.addView(vrow);
         content.addView(about);
     }
