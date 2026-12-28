@@ -246,7 +246,8 @@ final class Ui {
             CHECK=6, WARN=7, TRASH=8, PAUSE=9, BLOCK=10, SYNC=11, SCAN=12,
             INFO=13, CLOUD=14, PHONE=15, FOLDER_FILL=16, FILTER=17,
             PHOTO=18, VIDEO=19, DOC=20, AUDIO=21, STAR=22, WIFI=23, BELL=24,
-            SLIDERS=25, CHEV=26, PLUS=27, X=28, CLOUD_CHECK=29, HOME=0;
+            SLIDERS=25, CHEV=26, PLUS=27, X=28, CLOUD_CHECK=29, HOME=0,
+            BACK=30, CLOUD_UP=31, UP_TRAY=32, SHIELD=33, WARN_TRI=34;
         private final int kind; private int color;
         private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -340,18 +341,62 @@ final class Ui {
                     cv.drawCircle(12,12,9,stroke);
                     cv.drawCircle(12,8,1.1f,fill);
                     p.moveTo(12,11.5f); p.lineTo(12,16.5f); cv.drawPath(p,stroke); break;
-                case CLOUD: case CLOUD_CHECK:
-                    stroke.setStrokeWidth(2.1f);
-                    p.moveTo(7,18); p.arcTo(new RectF(2.5f,9.5f,11.5f,18.5f),90,180,false);
-                    p.arcTo(new RectF(7.5f,3.5f,18.5f,14.5f),180,150,false);
-                    p.arcTo(new RectF(13.7f,7.2f,21.3f,18.8f),-60,150,false);
-                    p.lineTo(7,18); cv.drawPath(p,stroke);
+                case CLOUD: case CLOUD_CHECK: case CLOUD_UP:
+                    // Cloud traced from scan-preview.html SVG; CLOUD_UP leaves
+                    // the base open for the upload arrow underneath.
+                    stroke.setStrokeWidth(1.9f);
+                    p.moveTo(7,18.5f);
+                    p.cubicTo(4.2f,18.5f,2.5f,16.6f,2.5f,14.2f);
+                    p.cubicTo(2.5f,11.8f,4.4f,10f,6.9f,9.8f);
+                    p.cubicTo(7.8f,6.9f,10.3f,5f,13f,5.2f);
+                    p.cubicTo(16f,5.4f,18.2f,7.6f,18.5f,10.5f);
+                    p.cubicTo(20.2f,11.2f,21.5f,13f,21.5f,15f);
+                    p.cubicTo(21.5f,17f,19.8f,18.5f,17.5f,18.5f);
+                    if(kind!=CLOUD_UP) p.lineTo(7,18.5f);
+                    cv.drawPath(p,stroke);
                     if(kind==CLOUD_CHECK){
-                        stroke.setStrokeWidth(2.2f); p.reset();
-                        p.moveTo(9.5f,14); p.lineTo(11.5f,16); p.lineTo(15,12.5f);
+                        stroke.setStrokeWidth(2f); p.reset();
+                        p.moveTo(9.3f,14.6f); p.lineTo(11.3f,16.6f);
+                        p.lineTo(14.9f,12.8f);
+                        cv.drawPath(p,stroke);
+                    }
+                    if(kind==CLOUD_UP){
+                        stroke.setStrokeWidth(1.9f); p.reset();
+                        p.moveTo(12,21); p.lineTo(12,14.5f);
+                        p.moveTo(8.8f,17.3f); p.lineTo(12,14.1f);
+                        p.lineTo(15.2f,17.3f);
                         cv.drawPath(p,stroke);
                     }
                     break;
+                case BACK: // scan-preview back arrow
+                    stroke.setStrokeWidth(2.2f);
+                    p.moveTo(20,12); p.lineTo(5,12);
+                    p.moveTo(11,5.5f); p.lineTo(4.5f,12); p.lineTo(11,18.5f);
+                    cv.drawPath(p,stroke); break;
+                case UP_TRAY: // new-files tile: arrow into a tray
+                    stroke.setStrokeWidth(1.9f);
+                    p.moveTo(12,15.5f); p.lineTo(12,4.5f);
+                    p.moveTo(7.5f,8.5f); p.lineTo(12,4); p.lineTo(16.5f,8.5f);
+                    p.moveTo(4,16.5f); p.lineTo(4,18.5f);
+                    p.quadTo(4,21,6.5f,21); p.lineTo(17.5f,21);
+                    p.quadTo(20,21,20,18.5f); p.lineTo(20,16.5f);
+                    cv.drawPath(p,stroke); break;
+                case SHIELD: // safety card, safe state
+                    stroke.setStrokeWidth(1.9f);
+                    p.moveTo(12,3.5f); p.lineTo(5,5.8f); p.lineTo(5,11.2f);
+                    p.cubicTo(5,15.6f,7.9f,18.8f,12,20.5f);
+                    p.cubicTo(16.1f,18.8f,19,15.6f,19,11.2f);
+                    p.lineTo(19,5.8f); p.close();
+                    p.moveTo(9,11.8f); p.lineTo(11.2f,14); p.lineTo(15.2f,9.8f);
+                    cv.drawPath(p,stroke); break;
+                case WARN_TRI: // safety card, deletions state
+                    stroke.setStrokeWidth(1.9f);
+                    p.moveTo(12,4); p.lineTo(3.8f,18.5f);
+                    p.quadTo(3.2f,21,5.2f,21); p.lineTo(18.8f,21);
+                    p.quadTo(20.8f,21,20.2f,18.5f); p.close();
+                    p.moveTo(12,10); p.lineTo(12,14.2f);
+                    cv.drawPath(p,stroke);
+                    cv.drawCircle(12,17.4f,1.05f,fill); break;
                 case PHONE:
                     cv.drawRoundRect(new RectF(7,3,17,21),2.5f,2.5f,stroke);
                     p.moveTo(10.5f,18.2f); p.lineTo(13.5f,18.2f); cv.drawPath(p,stroke); break;
@@ -439,9 +484,14 @@ final class Ui {
     static class RingView extends View {
         private float target=0f, shown=0f; private boolean animated=false;
         private ValueAnimator anim;
+        private int trackColor=0x40D9C9B2; private float strokeDp=13f;
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         RingView(Context c){ super(c); paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND); }
+        /** Scan-overview ring: thinner stroke, visible sage track. */
+        void setRingStyle(int track,float strokeDp){
+            trackColor=track; this.strokeDp=strokeDp; invalidate();
+        }
         void setFraction(float f){
             target=Math.max(0f,Math.min(1f,f));
             if(isShown()) startSweep(); else { shown=0f; animated=false; invalidate(); }
@@ -470,17 +520,52 @@ final class Ui {
         protected void onDraw(Canvas cv){
             int w=getWidth(),h=getHeight(); if(w==0||h==0) return;
             float d=getResources().getDisplayMetrics().density;
-            float strokeW=13*d, pad=strokeW/2f+1*d;
+            float strokeW=strokeDp*d, pad=strokeW/2f+1*d;
             RectF rect=new RectF(pad,pad,w-pad,h-pad);
-            // Earthy ring: multi-stop sweep deep green -> sage ->
-            // terracotta over a pale sand track. No glow or shimmer.
             paint.setStrokeWidth(strokeW); paint.setShader(null);
-            paint.setColor(0x40D9C9B2); // sand 25% track on deep-green hero
+            paint.setColor(trackColor);
             cv.drawArc(rect,0,360,false,paint);
             if(shown>0f){
                 // Filled storage highlighted in terracotta (user request).
                 paint.setShader(null); paint.setColor(TERRA);
                 cv.drawArc(rect,-90,Math.max(10f,360f*shown),false,paint);
+            }
+        }
+    }
+
+    /** Wrapping chip row (scan overview cloud folders). Wrap-content
+        children only; never MATCH_PARENT height inside a wrap parent. */
+    static class FlowLayout extends android.view.ViewGroup {
+        private final int gap;
+        FlowLayout(Context c,int gapDp){ super(c); gap=dp(c,gapDp); }
+        protected void onMeasure(int wSpec,int hSpec){
+            int maxW=MeasureSpec.getSize(wSpec)-getPaddingLeft()-getPaddingRight();
+            int x=0,y=0,rowH=0;
+            for(int i=0;i<getChildCount();i++){
+                View v=getChildAt(i);
+                if(v.getVisibility()==GONE) continue;
+                measureChild(v,
+                    MeasureSpec.makeMeasureSpec(maxW,MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+                int cw=v.getMeasuredWidth(), ch=v.getMeasuredHeight();
+                if(x>0&&x+cw>maxW){ x=0; y+=rowH+gap; rowH=0; }
+                x+=cw+gap; rowH=Math.max(rowH,ch);
+            }
+            setMeasuredDimension(MeasureSpec.getSize(wSpec),
+                y+rowH+getPaddingTop()+getPaddingBottom());
+        }
+        protected void onLayout(boolean changed,int l,int t,int r,int b){
+            int maxW=(r-l)-getPaddingLeft()-getPaddingRight();
+            int x=getPaddingLeft(), y=getPaddingTop(), rowH=0;
+            for(int i=0;i<getChildCount();i++){
+                View v=getChildAt(i);
+                if(v.getVisibility()==GONE) continue;
+                int cw=v.getMeasuredWidth(), ch=v.getMeasuredHeight();
+                if(x>getPaddingLeft()&&x+cw>getPaddingLeft()+maxW){
+                    x=getPaddingLeft(); y+=rowH+gap; rowH=0;
+                }
+                v.layout(x,y,x+cw,y+ch);
+                x+=cw+gap; rowH=Math.max(rowH,ch);
             }
         }
     }

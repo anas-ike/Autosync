@@ -1880,80 +1880,520 @@ public class MainActivity extends Activity {
             }
         }).start();
     }
-    LinearLayout statCard(String label,String value,String sub,int color){
-        LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.solid(this,Ui.SAND_TINT,18)); c.setPadding(dp(12),dp(10),dp(12),dp(10));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f);
-        lp.setMargins(dp(3),dp(3),dp(3),dp(3)); c.setLayoutParams(lp);
-        c.addView(text(label,11,MUTED,true));
-        c.addView(text(value,20,color,true));
-        if(sub!=null&&!sub.isEmpty()) c.addView(text(sub,11,MUTED,false));
-        return c;
+    // ---- Sync overview (v1.3.2): 1:1 with approved scan-preview.html ----
+    // Sheet: back + Sync overview + Folder pair · name + Ready/Review pill,
+    // YOUR NEXT SYNC hero with cloud-upload ring, Sync activity segmented
+    // bars (New/Matched/Deletions from the real scan), What's happening
+    // expandable cards, accurate safety card, pinned actions. The middle
+    // scrolls; actions stay fully visible above the system insets.
+    private int scCard, scCard2, scText, scMuted, scFaint, scTerraText;
+    static String fmtCount(int n){ return String.format(Locale.US,"%,d",n); }
+    static String fileWord(int n){ return n==1?"file":"files"; }
+
+    LinearLayout scanPanelBody(){
+        LinearLayout b=new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL);
+        b.setPadding(dp(16),dp(2),dp(16),dp(16));
+        return b;
     }
-    void showScanPreview(Models.Pair p,SyncEngine.Plan plan){
-        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
-        body.addView(text((p.localName.isEmpty()?"Local folder":p.localName)+"  ⇄  "+p.remotePath
-            +"   •   "+p.method,12,MUTED,false));
-        LinearLayout r1=new LinearLayout(this); r1.setOrientation(LinearLayout.HORIZONTAL);
-        r1.addView(statCard("IN CLOUD",String.valueOf(plan.remoteFiles),"files",TEXT));
-        r1.addView(statCard("WILL SKIP",String.valueOf(plan.skipped),fmtBytes(plan.skippedBytes),MUTED));
-        body.addView(r1);
-        LinearLayout r2=new LinearLayout(this); r2.setOrientation(LinearLayout.HORIZONTAL);
-        r2.addView(statCard("↑ TO UPLOAD",String.valueOf(plan.upload),fmtBytes(plan.uploadBytes),Ui.TERRA_TEXT));
-        r2.addView(statCard("↓ TO DOWNLOAD",String.valueOf(plan.download),fmtBytes(plan.downloadBytes),Ui.SAGE_TEXT));
-        body.addView(r2);
-        LinearLayout r3=new LinearLayout(this); r3.setOrientation(LinearLayout.HORIZONTAL);
-        r3.addView(statCard("TO DELETE",String.valueOf(plan.deleteLocal+plan.deleteRemote),
-            "device "+plan.deleteLocal+" • cloud "+plan.deleteRemote,WARNING));
-        r3.addView(statCard("LOCAL FILES",String.valueOf(plan.localFiles),fmtBytes(plan.localBytes),TEXT));
-        body.addView(r3);
-        if(plan.excluded>0) body.addView(text("Excluded by rules/size: "+plan.excluded+" files",12,MUTED,false));
-        if(!plan.remoteFolders.isEmpty()){
-            body.addView(text("Folders already in cloud",12,Ui.TERRA_TEXT,true));
-            LinearLayout chips=new LinearLayout(this); chips.setOrientation(LinearLayout.VERTICAL);
-            int n=Math.min(plan.remoteFolders.size(),9);
-            LinearLayout rowL=null;
-            for(int i=0;i<n;i++){
-                if(i%3==0){ rowL=new LinearLayout(this); rowL.setOrientation(LinearLayout.HORIZONTAL); chips.addView(rowL); }
-                String f=plan.remoteFolders.get(i);
-                if(f.length()>18) f=f.substring(0,17)+"…";
-                rowL.addView(statChip(f,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
-            }
-            if(plan.remoteFolders.size()>n)
-                chips.addView(text("… +"+(plan.remoteFolders.size()-n)+" more folders",11,MUTED,false));
-            body.addView(chips);
+    void scanFileRows(LinearLayout body,List<String> list,List<Long> sizes,
+            int total,String moreNoun,String emptyNote){
+        if(list.isEmpty()){
+            TextView e=textF(emptyNote,14,scMuted,false);
+            e.setPadding(0,dp(4),0,dp(2)); body.addView(e);
+            return;
         }
-        addSample(body,"↑ Will upload",plan.uploadList,Ui.TERRA_TEXT);
-        addSample(body,"↓ Will download",plan.downloadList,Ui.SAGE_TEXT);
-        addSample(body,"✓ Already there (skip)",plan.skippedList,MUTED);
-        addSample(body,"Will delete",plan.deleteList,WARNING);
-        ScrollView sv=new ScrollView(this); sv.addView(body);
-        sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
-            (int)(getResources().getDisplayMetrics().heightPixels*0.55)));
-        themedDialog("Scan preview — "+(p.name.isEmpty()?"Folder pair":p.name),sv,
-            new String[]{"Sync now (skip existing)","Re-upload all files","Cancel"},
-            new boolean[]{true,false,false},
-            new Runnable[]{
-                ()->startPairSync(p,false),
-                ()->confirmDialog("Re-upload all files?",
-                    "All "+plan.localFiles+" local files ("+fmtBytes(plan.localBytes)
-                    +") will be uploaded again, even files already in Drive. Existing Drive files "
-                    +"are updated in place — no duplicates are created.",
-                    "Re-upload all",()->startPairSync(p,true)),
-                null}).show();
-    }
-    void addSample(LinearLayout body,String title,List<String> list,int color){
-        if(list.isEmpty()) return;
-        TextView t=text(title+"  ("+list.size()+")",12,color,true);
-        t.setPadding(0,dp(10),0,dp(4)); body.addView(t);
-        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(Ui.solid(this,Ui.SAND_TINT,18)); box.setPadding(dp(12),dp(8),dp(12),dp(8));
         int n=Math.min(list.size(),5);
         for(int i=0;i<n;i++){
-            TextView f=text(list.get(i),12,MUTED,false); f.setMaxLines(1); box.addView(f);
+            LinearLayout r=new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0,dp(5),0,dp(5));
+            TextView path=textF(list.get(i),11.5f,scMuted,false);
+            path.setTypeface(Typeface.MONOSPACE);
+            path.setSingleLine(true);
+            path.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            r.addView(path,new LinearLayout.LayoutParams(0,-2,1f));
+            if(sizes!=null&&i<sizes.size()){
+                TextView sz=textF(fmtBytes(sizes.get(i)),13.5f,scFaint,false);
+                LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-2,-2);
+                slp.leftMargin=dp(10); r.addView(sz,slp);
+            }
+            body.addView(r);
         }
-        if(list.size()>n) box.addView(text("… +"+(list.size()-n)+" more",11,Ui.TERRA_TEXT,true));
-        body.addView(box);
+        if(total>n){
+            TextView more=textF("+"+fmtCount(total-n)+" more "+moreNoun,
+                13.5f,scTerraText,true);
+            more.setPadding(0,dp(7),0,0); body.addView(more);
+        }
+    }
+    /** Expandable What's-happening card: tile + title/sub + chevron head,
+        sample panel toggled below. Panel starts collapsed (preview). */
+    LinearLayout scanExpandCard(int icon,int tileBg,int iconColor,
+            String title,String sub,View panel){
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.solid(this,scCard,22));
+        LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-1,-2);
+        clp.bottomMargin=dp(12); card.setLayoutParams(clp);
+        LinearLayout head=new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16),dp(11),dp(16),dp(11));
+        head.setMinimumHeight(dp(76));
+        head.addView(iconTile(icon,iconColor,tileBg,54,26,15));
+        LinearLayout texts=new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp=new LinearLayout.LayoutParams(0,-2,1f);
+        tlp.leftMargin=dp(14); texts.setLayoutParams(tlp);
+        TextView t=textF(title,19,scText,true); t.setLineSpacing(0,1.2f);
+        texts.addView(t);
+        TextView s=textF(sub,14.5f,scMuted,false); s.setLineSpacing(0,1.35f);
+        s.setPadding(0,dp(3),0,0); texts.addView(s);
+        head.addView(texts);
+        FrameLayout chevBox=new FrameLayout(this);
+        Ui.IconView chev=new Ui.IconView(this,Ui.IconView.CHEV,scMuted);
+        chev.setRotation(90f); // right chevron rotated to point down
+        FrameLayout.LayoutParams chlp=new FrameLayout.LayoutParams(dp(20),dp(20));
+        chlp.gravity=Gravity.CENTER; chevBox.addView(chev,chlp);
+        head.addView(chevBox,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        card.addView(head);
+        panel.setVisibility(View.GONE);
+        card.addView(panel);
+        head.setContentDescription(title+". "+sub);
+        Ui.pressable(head);
+        head.setOnClickListener(v->{
+            boolean open=panel.getVisibility()!=View.VISIBLE;
+            panel.setVisibility(open?View.VISIBLE:View.GONE);
+            chev.animate().rotation(open?270f:90f).setDuration(200).start();
+        });
+        return card;
+    }
+
+    void showScanPreview(Models.Pair p,SyncEngine.Plan plan){
+        final boolean dark=Ui.dark;
+        final int newFiles=plan.upload+plan.download;
+        final int deletions=plan.deleteLocal+plan.deleteRemote;
+        final int matched=plan.skipped;
+        final boolean nothing=newFiles==0&&deletions==0;
+        final String pairName=!p.name.isEmpty()?p.name
+            :(!p.localName.isEmpty()?p.localName:"Folder pair");
+        // Preview tokens (scan-preview.html light/dark), Earthy Minimal.
+        final int sheet=dark?0xFF1C241E:0xFFF8F6EE;
+        scCard=dark?0xFF263028:0xFFFFFFFF;
+        scCard2=dark?0xFF2A332A:0xFFF1EBDC;
+        scText=dark?0xFFF4F1E7:0xFF2E3A2F;
+        scMuted=dark?0xFFB9BBA9:0xFF5C6B5E;
+        scFaint=dark?0xFF8E9282:0xFF8A927F;
+        scTerraText=dark?0xFFE8A184:0xFFB85A38;
+        final int line=dark?0x29D9C9B2:0x1F2E3A2F;
+        final int backBg=dark?0xFF2A332A:0xFFEFE9DA;
+        final int pillBg=deletions>0?(dark?0x47C96F4F:0x33C96F4F)
+            :(dark?0x596B7F5B:0x336B7F5B);
+        final int pillFg=deletions>0?(dark?0xFFF0B294:0xFFA34E2E)
+            :(dark?0xFFA9C48E:0xFF48603C);
+        final int terraTile=dark?0x38C96F4F:0x29C96F4F;
+        final int sageTile=dark?0x476B7F5B:0x296B7F5B;
+        final int sandTile=dark?0x29D9C9B2:0x73D9C9B2;
+        final int sageFg=dark?0xFFA9C48E:0xFF48603C;
+        final int sandFg=dark?0xFFD9C9B2:0xFF8A6F4D;
+        final int safeBg=dark?0xFF263326:0xFFE4EBDB;
+        final int warnBg=dark?0x29C96F4F:0x24C96F4F;
+        final int ctaBg=dark?0xFFF5F1E6:0xFFEFE3CC;
+        final int ctaFg=dark?0xFF1C241D:0xFF2E3A2F;
+        final int outline=dark?0x73D9C9B2:0x662E3A2F;
+        final int bar1=dark?0xFFD9C9B2:0xFFC96F4F;
+        final int bar2=dark?0xFF7E8F6E:0xFF6B7F5B;
+        final int bar3=dark?0xFF4A554A:0xFFD9C9B2;
+        final int chipBg=dark?0xFF33302A:0xFFF1EBDC;
+        final int ringTrack=dark?0xFF5C6B52:0xFFB9C4A8;
+        final boolean small=getResources().getDisplayMetrics().widthPixels
+            /getResources().getDisplayMetrics().density<400;
+
+        Dialog d=new Dialog(this);
+        FrameLayout rootF=new FrameLayout(this);
+        rootF.setPadding(dp(12),dp(12),dp(12),dp(12));
+        // System insets pad the sheet frame so nothing bleeds under the
+        // status/gesture bars and the pinned actions stay fully visible.
+        rootF.setOnApplyWindowInsetsListener((v,insets)->{
+            v.setPadding(dp(12),insets.getSystemWindowInsetTop()+dp(12),
+                dp(12),insets.getSystemWindowInsetBottom()+dp(12));
+            return insets;
+        });
+        rootF.setOnClickListener(v->d.dismiss());
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.solid(this,sheet,30));
+        box.setElevation(dp(12));
+        box.setPadding(dp(20),dp(20),dp(20),dp(14));
+        box.setClickable(true); // taps inside never dismiss
+
+        // Header: back, Sync overview, Folder pair · name, status pill.
+        LinearLayout head=new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout back=new FrameLayout(this);
+        back.setBackground(Ui.solid(this,backBg,999));
+        Ui.IconView backIcon=new Ui.IconView(this,Ui.IconView.BACK,scText);
+        FrameLayout.LayoutParams bilp=new FrameLayout.LayoutParams(dp(20),dp(20));
+        bilp.gravity=Gravity.CENTER; back.addView(backIcon,bilp);
+        back.setContentDescription("Back");
+        Ui.pressable(back);
+        back.setOnClickListener(v->d.dismiss());
+        head.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout headText=new LinearLayout(this);
+        headText.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams htlp=new LinearLayout.LayoutParams(0,-2,1f);
+        htlp.leftMargin=dp(14); headText.setLayoutParams(htlp);
+        TextView title=textF("Sync overview",23,scText,true);
+        title.setLetterSpacing(-0.01f); title.setLineSpacing(0,1.15f);
+        headText.addView(title);
+        TextView sub=textF("Folder pair · "+pairName,15,scMuted,false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(0,dp(2),0,0);
+        headText.addView(sub);
+        head.addView(headText);
+        TextView pill=textF(deletions>0?"Review":(nothing?"Up to date":"Ready"),
+            13.5f,pillFg,true);
+        pill.setGravity(Gravity.CENTER); pill.setSingleLine(true);
+        pill.setBackground(Ui.solid(this,pillBg,999));
+        pill.setPadding(dp(14),dp(6),dp(14),dp(6));
+        LinearLayout.LayoutParams plp=new LinearLayout.LayoutParams(-2,-2);
+        plp.leftMargin=dp(10); head.addView(pill,plp);
+        box.addView(head);
+        View rule=new View(this); rule.setBackgroundColor(line);
+        LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(-1,
+            Math.max(1,dp(1)/2));
+        rlp.topMargin=dp(18); rlp.bottomMargin=dp(22);
+        box.addView(rule,rlp);
+
+        // Scrollable middle (fixed-height sheet parent: weight is safe).
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout body=new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0,0,0,dp(4));
+        scroll.addView(body,new ViewGroup.LayoutParams(-1,-2));
+        box.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+
+        TextView kicker=textF("YOUR NEXT SYNC",13,scMuted,true);
+        kicker.setLetterSpacing(0.09f);
+        body.addView(kicker);
+        LinearLayout hero=new LinearLayout(this);
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams heroLp=new LinearLayout.LayoutParams(-1,-2);
+        heroLp.topMargin=dp(10); hero.setLayoutParams(heroLp);
+        LinearLayout heroText=new LinearLayout(this);
+        heroText.setOrientation(LinearLayout.VERTICAL);
+        heroText.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
+        TextView heroFiles=textF(fmtCount(newFiles)+" "+fileWord(newFiles),
+            small?38:44,scText,true);
+        heroFiles.setLetterSpacing(-0.02f); heroFiles.setLineSpacing(0,1.05f);
+        heroText.addView(heroFiles);
+        TextView heroSize=textF(fmtBytes(plan.totalBytes()),
+            small?29:34,scTerraText,true);
+        heroSize.setLetterSpacing(-0.01f); heroSize.setLineSpacing(0,1.15f);
+        heroText.addView(heroSize);
+        String heroSubText;
+        if(newFiles==0)
+            heroSubText=deletions>0?"Deletions waiting for review"
+                :(p.method.startsWith("Download")?"Nothing new to download"
+                    :"Nothing new to upload");
+        else if(plan.download==0) heroSubText="New content ready to upload";
+        else if(plan.upload==0) heroSubText="New content ready to download";
+        else heroSubText=fmtCount(plan.upload)+" to upload · "
+            +fmtCount(plan.download)+" to download";
+        TextView heroSub=textF(heroSubText,15.5f,scMuted,false);
+        heroSub.setPadding(0,dp(6),0,0);
+        heroText.addView(heroSub);
+        hero.addView(heroText);
+        int ringDp=small?100:118;
+        FrameLayout ringBox=new FrameLayout(this);
+        Ui.RingView ring=new Ui.RingView(this);
+        ring.setRingStyle(ringTrack,9f);
+        ring.setFraction(newFiles>0?0.74f:0f);
+        ringBox.addView(ring,new FrameLayout.LayoutParams(-1,-1));
+        Ui.IconView ringIcon=new Ui.IconView(this,Ui.IconView.CLOUD_UP,
+            dark?sandFg:Ui.TERRA);
+        FrameLayout.LayoutParams rilp=new FrameLayout.LayoutParams(dp(40),dp(40));
+        rilp.gravity=Gravity.CENTER; ringBox.addView(ringIcon,rilp);
+        LinearLayout.LayoutParams ringLp=new LinearLayout.LayoutParams(
+            dp(ringDp),dp(ringDp));
+        ringLp.leftMargin=dp(12); hero.addView(ringBox,ringLp);
+        body.addView(hero);
+
+        // Sync activity: segmented bars + New / Matched / Deletions.
+        LinearLayout activity=new LinearLayout(this);
+        activity.setOrientation(LinearLayout.VERTICAL);
+        activity.setBackground(Ui.solid(this,scCard2,22));
+        activity.setPadding(dp(18),dp(18),dp(18),dp(18));
+        LinearLayout.LayoutParams actLp=new LinearLayout.LayoutParams(-1,-2);
+        actLp.topMargin=dp(22); activity.setLayoutParams(actLp);
+        LinearLayout actTop=new LinearLayout(this);
+        actTop.setOrientation(LinearLayout.HORIZONTAL);
+        actTop.setGravity(Gravity.CENTER_VERTICAL);
+        actTop.addView(textF("Sync activity",20,scText,true),
+            new LinearLayout.LayoutParams(0,-2,1f));
+        actTop.addView(textF("Scan completed",14.5f,scMuted,false));
+        activity.addView(actTop);
+        LinearLayout bars=new LinearLayout(this);
+        bars.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams barsLp=new LinearLayout.LayoutParams(-1,-2);
+        barsLp.topMargin=dp(16); barsLp.bottomMargin=dp(12);
+        bars.setLayoutParams(barsLp);
+        int[] barColors={newFiles==0?bar3:bar1,bar2,
+            deletions>0?Ui.TERRA:bar3};
+        for(int i=0;i<3;i++){
+            View bar=new View(this);
+            bar.setBackground(Ui.solid(this,barColors[i],99));
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(0,dp(7),1f);
+            if(i>0) blp.leftMargin=dp(8);
+            bars.addView(bar,blp);
+        }
+        activity.addView(bars);
+        LinearLayout stats=new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        String[] statVals={fmtCount(newFiles),fmtCount(matched),
+            fmtCount(deletions)};
+        String[] statLabels={"New","Matched","Deletions"};
+        for(int i=0;i<3;i++){
+            LinearLayout stat=new LinearLayout(this);
+            stat.setOrientation(LinearLayout.VERTICAL);
+            TextView v=textF(statVals[i],small?25:30,
+                i==2&&deletions>0?scTerraText:scText,true);
+            v.setLetterSpacing(-0.01f); v.setSingleLine(true);
+            stat.addView(v);
+            TextView l=textF(statLabels[i],14.5f,scMuted,false);
+            l.setPadding(0,dp(1),0,0); stat.addView(l);
+            LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(0,-2,1f);
+            if(i>0) slp.leftMargin=dp(8);
+            stats.addView(stat,slp);
+        }
+        activity.addView(stats);
+        if(plan.excluded>0){
+            TextView ex=textF("Excluded by rules/size: "
+                +fmtCount(plan.excluded)+" "+fileWord(plan.excluded),
+                12.5f,scMuted,false);
+            ex.setPadding(0,dp(10),0,0); activity.addView(ex);
+        }
+        body.addView(activity);
+
+        // What's happening / Scan results.
+        LinearLayout sectionTop=new LinearLayout(this);
+        sectionTop.setOrientation(LinearLayout.HORIZONTAL);
+        sectionTop.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams stLp=new LinearLayout.LayoutParams(-1,-2);
+        stLp.topMargin=dp(24); stLp.bottomMargin=dp(12);
+        sectionTop.setLayoutParams(stLp);
+        TextView stTitle=textF("What’s happening",22,scText,true);
+        stTitle.setLetterSpacing(-0.01f);
+        sectionTop.addView(stTitle,new LinearLayout.LayoutParams(0,-2,1f));
+        sectionTop.addView(textF("Scan results",14.5f,scMuted,false));
+        body.addView(sectionTop);
+
+        LinearLayout newPanel=scanPanelBody();
+        if(newFiles==0){
+            scanFileRows(newPanel,new ArrayList<>(),null,0,"files",
+                p.method.startsWith("Download")
+                    ?"No new files found in your cloud. Everything there is already on this device."
+                    :"No new files found in "+pairName+". Everything here is already in your cloud.");
+        } else {
+            List<String> newList=new ArrayList<>(plan.uploadList);
+            newList.addAll(plan.downloadList);
+            List<Long> newSizes=new ArrayList<>(plan.uploadSizes);
+            newSizes.addAll(plan.downloadSizes);
+            scanFileRows(newPanel,newList,newSizes,newFiles,"files","");
+        }
+        String newSub=newFiles==0
+            ?"0 files · Nothing to "+(p.method.startsWith("Download")
+                ?"download":"upload")
+            :fmtCount(newFiles)+" "+fileWord(newFiles)+" · "
+                +fmtBytes(plan.totalBytes());
+        body.addView(scanExpandCard(Ui.IconView.UP_TRAY,terraTile,scTerraText,
+            "New files",newSub,newPanel));
+
+        LinearLayout cloudPanel=scanPanelBody();
+        scanFileRows(cloudPanel,plan.skippedList,null,matched,"files",
+            "Nothing matched yet — no files will be skipped.");
+        body.addView(scanExpandCard(Ui.IconView.CLOUD_CHECK,sageTile,sageFg,
+            "Already in your cloud",
+            fmtCount(matched)+" "+fileWord(matched)+" · Will be skipped",
+            cloudPanel));
+
+        LinearLayout folderPanel=scanPanelBody();
+        if(plan.remoteFolders.isEmpty()){
+            scanFileRows(folderPanel,new ArrayList<>(),null,0,"folders",
+                "No folders in your cloud yet — they will be created during sync.");
+        } else {
+            Ui.FlowLayout chips=new Ui.FlowLayout(this,7);
+            int n=Math.min(plan.remoteFolders.size(),7);
+            for(int i=0;i<n;i++){
+                TextView chip=textF(plan.remoteFolders.get(i),13,scText,true);
+                chip.setSingleLine(true);
+                chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                chip.setMaxWidth(dp(230));
+                chip.setBackground(Ui.solid(this,chipBg,999));
+                chip.setPadding(dp(12),dp(7),dp(12),dp(7));
+                chips.addView(chip);
+            }
+            folderPanel.addView(chips);
+            if(plan.remoteFolders.size()>n){
+                TextView more=textF("+"+fmtCount(plan.remoteFolders.size()-n)
+                    +" more folders",13.5f,scTerraText,true);
+                more.setPadding(0,dp(7),0,0); folderPanel.addView(more);
+            }
+        }
+        int folderCount=plan.remoteFolders.size();
+        body.addView(scanExpandCard(Ui.IconView.FOLDER,sandTile,sandFg,
+            "Cloud folders",
+            folderCount==0?"No folders yet"
+                :fmtCount(folderCount)+(folderCount==1?" folder":" folders")
+                    +" already present",
+            folderPanel));
+
+        // Safety card: safe wording only when there are no deletions.
+        LinearLayout safety=new LinearLayout(this);
+        safety.setOrientation(LinearLayout.VERTICAL);
+        safety.setBackground(Ui.solid(this,deletions>0?warnBg:safeBg,22));
+        safety.setPadding(dp(18),dp(18),dp(18),dp(18));
+        LinearLayout.LayoutParams safLp=new LinearLayout.LayoutParams(-1,-2);
+        safLp.topMargin=dp(2); safety.setLayoutParams(safLp);
+        LinearLayout safHead=new LinearLayout(this);
+        safHead.setOrientation(LinearLayout.HORIZONTAL);
+        safHead.setGravity(Gravity.CENTER_VERTICAL);
+        safHead.setMinimumHeight(dp(36));
+        safHead.addView(new Ui.IconView(this,
+            deletions>0?Ui.IconView.WARN_TRI:Ui.IconView.SHIELD,
+            deletions>0?scTerraText:sageFg),
+            new LinearLayout.LayoutParams(dp(25),dp(25)));
+        TextView safTitle=textF(deletions>0
+            ?fmtCount(deletions)+(deletions==1?" deletion needs review"
+                :" deletions need review")
+            :"Everything looks safe",20,scText,true);
+        safTitle.setLetterSpacing(-0.01f);
+        LinearLayout.LayoutParams safTlp=new LinearLayout.LayoutParams(0,-2,1f);
+        safTlp.leftMargin=dp(10); safHead.addView(safTitle,safTlp);
+        Ui.IconView safChev=null;
+        if(deletions>0){
+            FrameLayout chevBox=new FrameLayout(this);
+            safChev=new Ui.IconView(this,Ui.IconView.CHEV,scMuted);
+            safChev.setRotation(90f);
+            FrameLayout.LayoutParams chlp=new FrameLayout.LayoutParams(
+                dp(20),dp(20));
+            chlp.gravity=Gravity.CENTER; chevBox.addView(safChev,chlp);
+            safHead.addView(chevBox,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        }
+        safety.addView(safHead);
+        TextView safText=textF(deletions>0
+            ?fmtCount(deletions)+" "+fileWord(deletions)+" would be deleted ("
+                +fmtCount(plan.deleteLocal)+" on this device · "
+                +fmtCount(plan.deleteRemote)+" in your cloud). Nothing is "
+                +"deleted until you start sync. Tap to see them."
+            :(nothing
+                ?"You are fully synced. No files will be deleted or re-uploaded."
+                :"No files will be deleted. Existing files will be skipped."),
+            15,scMuted,false);
+        safText.setLineSpacing(0,1.45f);
+        safText.setPadding(0,dp(8),0,0);
+        safety.addView(safText);
+        if(deletions>0){
+            LinearLayout delPanel=new LinearLayout(this);
+            delPanel.setOrientation(LinearLayout.VERTICAL);
+            delPanel.setPadding(0,dp(10),0,dp(2));
+            scanFileRows(delPanel,plan.deleteList,null,deletions,"files","");
+            delPanel.setVisibility(View.GONE);
+            safety.addView(delPanel);
+            final Ui.IconView chevRef=safChev;
+            safHead.setContentDescription(safTitle.getText().toString());
+            Ui.pressable(safHead);
+            safHead.setOnClickListener(v->{
+                boolean open=delPanel.getVisibility()!=View.VISIBLE;
+                delPanel.setVisibility(open?View.VISIBLE:View.GONE);
+                if(chevRef!=null) chevRef.animate()
+                    .rotation(open?270f:90f).setDuration(200).start();
+            });
+        }
+        body.addView(safety);
+
+        // Pinned actions: Start sync / Upload all files again / Cancel.
+        LinearLayout actions=new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams actBoxLp=new LinearLayout.LayoutParams(-1,-2);
+        actBoxLp.topMargin=dp(18); actions.setLayoutParams(actBoxLp);
+        LinearLayout cta=new LinearLayout(this);
+        cta.setOrientation(LinearLayout.HORIZONTAL);
+        cta.setGravity(Gravity.CENTER);
+        GradientDrawable ctaBgD=Ui.solid(this,ctaBg,999);
+        if(!dark) ctaBgD.setStroke(Math.max(1,(int)(1.5f
+            *getResources().getDisplayMetrics().density)),0x592E3A2F);
+        cta.setBackground(ctaBgD);
+        cta.addView(new Ui.IconView(this,Ui.IconView.CLOUD_UP,ctaFg),
+            new LinearLayout.LayoutParams(dp(24),dp(24)));
+        String startLabel=nothing?"Nothing to sync"
+            :(newFiles>0?"Start sync · "+fmtCount(newFiles)+" "
+                +fileWord(newFiles)
+                :"Start sync · "+fmtCount(deletions)+" deletions");
+        TextView ctaLabel=textF(startLabel,18,ctaFg,true);
+        LinearLayout.LayoutParams ctaLlp=new LinearLayout.LayoutParams(-2,-2);
+        ctaLlp.leftMargin=dp(11); cta.addView(ctaLabel,ctaLlp);
+        cta.setContentDescription(startLabel);
+        if(nothing){
+            cta.setAlpha(0.45f);
+            cta.setClickable(false);
+        } else {
+            Ui.pressable(cta);
+            cta.setOnClickListener(v->{ d.dismiss(); startPairSync(p,false); });
+        }
+        actions.addView(cta,new LinearLayout.LayoutParams(-1,dp(60)));
+        Button ghost=new Button(this);
+        ghost.setText("Upload all files again"); ghost.setAllCaps(false);
+        ghost.setTextSize(17); ghost.setTextColor(scMuted);
+        ghost.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        GradientDrawable ghostBg=new GradientDrawable();
+        ghostBg.setColor(Color.TRANSPARENT); ghostBg.setCornerRadius(dp(999));
+        ghostBg.setStroke(Math.max(1,(int)(1.5f
+            *getResources().getDisplayMetrics().density)),outline);
+        ghost.setBackground(ghostBg);
+        ghost.setMinHeight(dp(58)); ghost.setPadding(dp(18),0,dp(18),0);
+        Ui.pressable(ghost);
+        ghost.setOnClickListener(v->{
+            d.dismiss();
+            confirmDialog("Re-upload all files?",
+                "All "+plan.localFiles+" local files ("+fmtBytes(plan.localBytes)
+                +") will be uploaded again, even files already in Drive. Existing Drive files "
+                +"are updated in place — no duplicates are created.",
+                "Re-upload all",()->startPairSync(p,true));
+        });
+        LinearLayout.LayoutParams ghostLp=new LinearLayout.LayoutParams(-1,dp(58));
+        ghostLp.topMargin=dp(12); actions.addView(ghost,ghostLp);
+        Button cancel=new Button(this);
+        cancel.setText("Cancel"); cancel.setAllCaps(false);
+        cancel.setTextSize(16.5f); cancel.setTextColor(scMuted);
+        cancel.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        cancel.setBackgroundColor(Color.TRANSPARENT);
+        cancel.setMinHeight(dp(48)); cancel.setPadding(dp(18),0,dp(18),0);
+        Ui.pressable(cancel);
+        cancel.setOnClickListener(v->d.dismiss());
+        LinearLayout.LayoutParams cancelLp=new LinearLayout.LayoutParams(-1,dp(48));
+        cancelLp.topMargin=dp(12); actions.addView(cancel,cancelLp);
+        box.addView(actions);
+
+        rootF.addView(box,new FrameLayout.LayoutParams(-1,-1));
+        d.setContentView(rootF);
+        if(d.getWindow()!=null){
+            d.getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+            d.getWindow().setDimAmount(0.45f);
+        }
+        if(!Ui.reducedMotion(this)){
+            box.setAlpha(0f); box.setTranslationY(dp(24));
+            box.animate().alpha(1f).translationY(0f).setDuration(220).start();
+        }
+        d.show();
     }
     void startPairSync(Models.Pair p,boolean force){
         if(!p.enabled){
@@ -2826,7 +3266,7 @@ public class MainActivity extends Activity {
         vwho.addView(text("Version",15,TEXT,true));
         vwho.addView(text("Earthy Minimal",12,MUTED,true));
         vrow.addView(vwho,new LinearLayout.LayoutParams(0,-2,1f));
-        vrow.addView(pillView("1.3.1",Ui.TERRA_TINT,Ui.TERRA_TEXT));
+        vrow.addView(pillView("1.3.2",Ui.TERRA_TINT,Ui.TERRA_TEXT));
         about.addView(vrow);
         content.addView(about);
     }

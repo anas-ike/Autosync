@@ -32,6 +32,8 @@ public class SyncEngine {
         public long uploadBytes, downloadBytes, skippedBytes, localBytes;
         public List<String> remoteFolders=new ArrayList<>(), uploadList=new ArrayList<>(),
             downloadList=new ArrayList<>(), skippedList=new ArrayList<>(), deleteList=new ArrayList<>();
+        // Per-file sizes parallel to uploadList/downloadList (scan overview).
+        public List<Long> uploadSizes=new ArrayList<>(), downloadSizes=new ArrayList<>();
         final List<Action> actions=new ArrayList<>();
         final JSONObject seedSnap=new JSONObject();
         public int totalFiles(){ return upload+download+deleteLocal+deleteRemote; }
@@ -393,10 +395,12 @@ public class SyncEngine {
     }
     private void addUp(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
         plan.upload++; plan.uploadBytes+=ln.size; plan.uploadList.add(rel);
+        plan.uploadSizes.add(ln.size);
         plan.actions.add(new Action("upload",rel,ln.size,ln,re));
     }
     private void addDown(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
         plan.download++; plan.downloadBytes+=re.size; plan.downloadList.add(rel);
+        plan.downloadSizes.add(re.size);
         plan.actions.add(new Action("download",rel,re.size,ln,re));
     }
     private void addDelLocal(Plan plan,String rel,LocalTree.Node ln,Remote.Entry re){
