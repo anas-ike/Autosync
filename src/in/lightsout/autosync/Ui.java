@@ -26,7 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Design system (v1.2.3) — Earthy Minimal, approved preview.
+ * Design system (v1.3.0) — Earthy Minimal, 1:1 with earthy-preview.html.
  * Deep green #2E3A2F, sage #6B7F5B, sand #D9C9B2, terracotta #C96F4F,
  * cream #F8F6EE; dark green-charcoal. Flat cards, thin borders, 8-point
  * grid, four-step type scale, original hand-drawn icons, multi-colour
@@ -39,17 +39,13 @@ final class Ui {
 
     // ---- Spacing: 8-point grid (4 = micro) ----
     static final int S1=4, S2=8, S3=16, S4=24, S5=32, S6=40, S7=48, S8=64;
-    /** Snap any legacy dp value onto the 8pt grid (4pt micro steps). */
-    static int grid(int v){ return Math.max(S1, Math.round(v/4f)*4); }
+    /** Preview spacing is literal (18/13/14dp…): no grid snapping. */
+    static int grid(int v){ return v; }
 
     // ---- Type scale: exactly four sizes app-wide ----
     static final int DISPLAY=32, TITLE=20, BODY=15, CAPTION=12;
-    static int type(int legacy){
-        if(legacy>=28) return DISPLAY;
-        if(legacy>=17) return TITLE;
-        if(legacy>=14) return BODY;
-        return CAPTION;
-    }
+    /** Preview type sizes are literal (11.5–30sp at call sites). */
+    static int type(int legacy){ return Math.max(11,Math.min(40,legacy)); }
 
     // ---- Earthy Minimal semantic tokens (set by applyTheme) ----
     static boolean dark=false;
@@ -58,6 +54,11 @@ final class Ui {
         SUCCESS, WARNING, ERROR, INFO, SUCCESS_BG, WARNING_BG, ERROR_BG, INFO_BG;
     // Legacy aliases kept for existing call sites; repointed per theme.
     static int TEAL, MINT, DEEP;
+    // Exact preview palette + tints (light) / derived (dark).
+    static int DEEP_GREEN=0xFF2E3A2F, SAGE=0xFF6B7F5B, SAND_DARK=0xFFB49B72,
+        TERRA=0xFFC96F4F, CREAM=0xFFF8F6EE, NAV_BG=0xFF2E3A2F,
+        NAV_MUTED=0xFFB9C2AE, SAGE_TINT, SAND_TINT, TERRA_TINT, GREEN_TINT,
+        SAGE_TEXT, TERRA_TEXT;
     static { applyPalette(false); }
 
     /** mode: "system" | "light" | "dark". System follows the device night mode. */
@@ -72,31 +73,45 @@ final class Ui {
     private static void applyPalette(boolean d){
         dark=d;
         if(!d){
-            BG=0xFFF8F6EE; BG2=0xFFF1EAD9; SURFACE=0xFFFFFDF7;
-            ELEVATED=0xFFF3EEE1; MUTED_SURFACE=0xFFE9DFCE;
-            TEXT=0xFF2E3A2F; MUTED=0xFF5F6B5A; FAINT=0xFF8A927F;
+            BG=0xFFF8F6EE; BG2=0xFFF1EBDC; SURFACE=0xFFFFFDF6;
+            ELEVATED=0xFFF1EBDC; MUTED_SURFACE=0xFFEFE6D4;
+            TEXT=0xFF2E3A2F; MUTED=0xFF66715F; FAINT=0xFF8A927F;
             PRIMARY=0xFF2E3A2F; PRIMARY_PRESSED=0xFF22301F; ON_PRIMARY=0xFFF8F6EE;
             SECONDARY=0xFF6B7F5B; ACCENT=0xFFC96F4F; SAND=0xFFD9C9B2;
-            BORDER=0xFFE3D9C6; DIVIDER=0xFFECE3D2;
-            SUCCESS=0xFF4C7A4F; WARNING=0xFFB07A2E; ERROR=0xFFB6534D; INFO=0xFF54758B;
-            SUCCESS_BG=0xFFE6EFE3; WARNING_BG=0xFFF5ECDD;
-            ERROR_BG=0xFFF8E9E2; INFO_BG=0xFFE8EFF2;
+            BORDER=0xFFE4D9C5; DIVIDER=0xFFE4D9C5;
+            SAGE_TINT=0xFFE4E9D9; SAND_TINT=0xFFEFE6D4;
+            TERRA_TINT=0xFFF4DFD4; GREEN_TINT=0xFFDFE5DC;
+            SAGE_TEXT=0xFF54664A; TERRA_TEXT=0xFFA85436;
+            SUCCESS=0xFF54664A; WARNING=0xFFA85436; ERROR=0xFFA85436; INFO=0xFF54664A;
+            SUCCESS_BG=SAGE_TINT; WARNING_BG=TERRA_TINT;
+            ERROR_BG=TERRA_TINT; INFO_BG=GREEN_TINT;
         } else {
-            BG=0xFF1C241E; BG2=0xFF222B24; SURFACE=0xFF263028;
-            ELEVATED=0xFF2E3A2F; MUTED_SURFACE=0xFF354236;
+            BG=0xFF1C241E; BG2=0xFF263028; SURFACE=0xFF263028;
+            ELEVATED=0xFF2E3A2F; MUTED_SURFACE=0xFF2E3A2F;
             TEXT=0xFFF8F6EE; MUTED=0xFFCFC6B2; FAINT=0xFF9AA58F;
             PRIMARY=0xFFD9C9B2; PRIMARY_PRESSED=0xFFE7DAC4; ON_PRIMARY=0xFF2E3A2F;
-            SECONDARY=0xFF9DB48A; ACCENT=0xFFD98A68; SAND=0xFFD9C9B2;
-            BORDER=0xFF3B483D; DIVIDER=0xFF334033;
-            SUCCESS=0xFFA9C292; WARNING=0xFFD7AE72; ERROR=0xFFDB8D84; INFO=0xFF91B3C7;
-            SUCCESS_BG=0xFF2C3D2C; WARNING_BG=0xFF3B3021;
-            ERROR_BG=0xFF402A27; INFO_BG=0xFF28343B;
+            SECONDARY=0xFF9DB48A; ACCENT=0xFFC96F4F; SAND=0xFFD9C9B2;
+            BORDER=0xFF3B483D; DIVIDER=0xFF3B483D;
+            SAGE_TINT=0xFF33402F; SAND_TINT=0xFF3D382C;
+            TERRA_TINT=0xFF46302A; GREEN_TINT=0xFF303D32;
+            SAGE_TEXT=0xFFB3C69E; TERRA_TEXT=0xFFE8A98E;
+            SUCCESS=0xFFB3C69E; WARNING=0xFFE8A98E; ERROR=0xFFE8A98E; INFO=0xFFB3C69E;
+            SUCCESS_BG=SAGE_TINT; WARNING_BG=TERRA_TINT;
+            ERROR_BG=TERRA_TINT; INFO_BG=GREEN_TINT;
         }
         TEAL=PRIMARY; MINT=SECONDARY; DEEP=PRIMARY_PRESSED;
     }
-    /** Multi-colour rotation: deep green/sand, sage, terracotta, sand. */
+    /** Preview rotation: sage, terracotta, sand-brown, deep green. */
     static int accentAt(int i){
-        int[] c={PRIMARY,SECONDARY,ACCENT,dark?SAND:0xFFB49B78};
+        int[] c={SAGE,TERRA,SAND_DARK,dark?SAND:DEEP_GREEN};
+        return c[((i%c.length)+c.length)%c.length];
+    }
+    static int tintAt(int i){
+        int[] c={SAGE_TINT,TERRA_TINT,SAND_TINT,GREEN_TINT};
+        return c[((i%c.length)+c.length)%c.length];
+    }
+    static int accentTextAt(int i){
+        int[] c={SAGE_TEXT,TERRA_TEXT,dark?SAND:0xFF8A6F47,SAGE_TEXT};
         return c[((i%c.length)+c.length)%c.length];
     }
     static boolean reducedMotion(Context c){
@@ -113,11 +128,14 @@ final class Ui {
     }
 
     static int dp(Context c,int v){
-        return (int)(grid(v)*c.getResources().getDisplayMetrics().density);
+        return Math.round(v*c.getResources().getDisplayMetrics().density);
+    }
+    static float dpf(Context c,float v){
+        return v*c.getResources().getDisplayMetrics().density;
     }
 
-    /** Radius tokens: cards 16, large/dialog 20, controls 12. Legacy radii map onto them. */
-    static int radius(int legacy){ return legacy>=28?20:legacy>=20?16:12; }
+    /** Preview radii are literal: cards 26, tiles 24, rows 20, pills 999. */
+    static int radius(int legacy){ return legacy; }
     /** Flat card: solid surface + thin border, no glass, no gradient. */
     static GradientDrawable glass(Context c,int radiusDp){
         GradientDrawable g=new GradientDrawable();
@@ -132,13 +150,27 @@ final class Ui {
         g.setStroke(Math.max(1,dp(c,1)/2),BORDER);
         return g;
     }
-    /** Primary action: deep green (sand in dark), subtle earthy gradient. */
+    /** Primary action: solid deep green (sand in dark), pill. */
     static GradientDrawable primary(Context c,int radiusDp){
-        GradientDrawable g=new GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            dark?new int[]{PRIMARY,PRIMARY_PRESSED}
-                :new int[]{PRIMARY,SECONDARY});
-        g.setCornerRadius(dp(c,12));
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(PRIMARY); g.setCornerRadius(dp(c,radiusDp));
+        return g;
+    }
+    /** Terracotta action (Sync now, secondary accents). */
+    static GradientDrawable terra(Context c,int radiusDp){
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(TERRA); g.setCornerRadius(dp(c,radiusDp));
+        return g;
+    }
+    static GradientDrawable solid(Context c,int color,int radiusDp){
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(c,radiusDp));
+        return g;
+    }
+    static GradientDrawable dashed(Context c,int color,int radiusDp){
+        GradientDrawable g=new GradientDrawable();
+        g.setColor(Color.TRANSPARENT); g.setCornerRadius(dp(c,radiusDp));
+        g.setStroke(dp(c,2),color,dpf(c,7),dpf(c,5));
         return g;
     }
     /** App background: cream / deep green-charcoal, flat. */
@@ -197,10 +229,10 @@ final class Ui {
         }
     }
 
-    /** Selected-tab indicator: muted neutral tint, understated. */
+    /** Selected-tab pill: cream on the deep-green nav bar (preview). */
     static GradientDrawable navIndicator(Context c){
         GradientDrawable g=new GradientDrawable();
-        g.setColor(MUTED_SURFACE); g.setCornerRadius(dp(c,16));
+        g.setColor(CREAM); g.setCornerRadius(dp(c,20));
         return g;
     }
 
@@ -212,7 +244,9 @@ final class Ui {
     static class IconView extends View {
         static final int OVERVIEW=0, ACTIVITY=1, FOLDER=2, MORE=3, UP=4, DOWN=5,
             CHECK=6, WARN=7, TRASH=8, PAUSE=9, BLOCK=10, SYNC=11, SCAN=12,
-            INFO=13, CLOUD=14, PHONE=15, FOLDER_FILL=16, FILTER=17;
+            INFO=13, CLOUD=14, PHONE=15, FOLDER_FILL=16, FILTER=17,
+            PHOTO=18, VIDEO=19, DOC=20, AUDIO=21, STAR=22, WIFI=23, BELL=24,
+            SLIDERS=25, CHEV=26, PLUS=27, X=28, CLOUD_CHECK=29, HOME=0;
         private final int kind; private int color;
         private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -233,44 +267,57 @@ final class Ui {
             stroke.setColor(color); fill.setColor(color);
             stroke.setStrokeWidth(1.8f);
             Path p=new Path();
+            // Paths traced 1:1 from earthy-preview.html SVG (24-unit grid).
             switch(kind){
-                case OVERVIEW:
-                    roundRect(cv,3,3,11,11); roundRect(cv,13,3,21,11);
-                    roundRect(cv,3,13,11,21); roundRect(cv,13,13,21,21); break;
-                case ACTIVITY:
-                    p.moveTo(4,7); p.lineTo(17,7); p.moveTo(13,3); p.lineTo(17,7); p.lineTo(13,11);
-                    p.moveTo(20,17); p.lineTo(7,17); p.moveTo(11,13); p.lineTo(7,17); p.lineTo(11,21);
+                case OVERVIEW: // house outline
+                    stroke.setStrokeWidth(2.1f);
+                    p.moveTo(4,11); p.lineTo(12,4); p.lineTo(20,11);
+                    p.moveTo(6.5f,9.5f); p.lineTo(6.5f,20); p.lineTo(17.5f,20); p.lineTo(17.5f,9.5f);
                     cv.drawPath(p,stroke); break;
-                case FOLDER:
-                    p.moveTo(3,19); p.lineTo(3,7); p.quadTo(3,5,5,5); p.lineTo(9,5);
-                    p.lineTo(11,7); p.lineTo(19,7); p.quadTo(21,7,21,9); p.lineTo(21,17);
-                    p.quadTo(21,19,19,19); p.lineTo(5,19); p.quadTo(3,19,3,17); p.close();
+                case ACTIVITY: // pulse / heartbeat
+                    stroke.setStrokeWidth(2.1f);
+                    p.moveTo(3.5f,12); p.lineTo(7.5f,12); p.lineTo(10,6);
+                    p.lineTo(14,18); p.lineTo(16.5f,12); p.lineTo(20.5f,12);
+                    cv.drawPath(p,stroke); break;
+                case FOLDER: case FOLDER_FILL: // preview folder outline
+                    stroke.setStrokeWidth(2f);
+                    p.moveTo(3.5f,7.5f); p.quadTo(3.5f,5,6,5); p.lineTo(10,5);
+                    p.lineTo(12,7.5f); p.lineTo(18,7.5f);
+                    p.quadTo(20.5f,7.5f,20.5f,10); p.lineTo(20.5f,16.5f);
+                    p.quadTo(20.5f,19,18,19); p.lineTo(6,19);
+                    p.quadTo(3.5f,19,3.5f,16.5f); p.close();
                     cv.drawPath(p,stroke); break;
                 case MORE:
-                    cv.drawCircle(5,12,1.8f,fill); cv.drawCircle(12,12,1.8f,fill);
-                    cv.drawCircle(19,12,1.8f,fill); break;
+                    cv.drawCircle(5,12,2,fill); cv.drawCircle(12,12,2,fill);
+                    cv.drawCircle(19,12,2,fill); break;
                 case UP:
                     stroke.setStrokeWidth(2.2f);
-                    p.moveTo(12,19); p.lineTo(12,5); p.moveTo(5,12); p.lineTo(12,5); p.lineTo(19,12);
+                    p.moveTo(12,19); p.lineTo(12,6);
+                    p.moveTo(6.5f,11); p.lineTo(12,5.5f); p.lineTo(17.5f,11);
+                    p.moveTo(5,20.5f); p.lineTo(19,20.5f);
                     cv.drawPath(p,stroke); break;
                 case DOWN:
                     stroke.setStrokeWidth(2.2f);
-                    p.moveTo(12,5); p.lineTo(12,19); p.moveTo(5,12); p.lineTo(12,19); p.lineTo(19,12);
+                    p.moveTo(12,5); p.lineTo(12,18);
+                    p.moveTo(6.5f,13); p.lineTo(12,18.5f); p.lineTo(17.5f,13);
+                    p.moveTo(5,20.5f); p.lineTo(19,20.5f);
                     cv.drawPath(p,stroke); break;
                 case CHECK:
-                    stroke.setStrokeWidth(2.4f);
-                    p.moveTo(4,12.5f); p.lineTo(9.5f,18); p.lineTo(20,6);
+                    stroke.setStrokeWidth(3f);
+                    p.moveTo(5,12.5f); p.lineTo(9.5f,17); p.lineTo(19,7.5f);
                     cv.drawPath(p,stroke); break;
                 case WARN:
-                    p.moveTo(12,4); p.lineTo(21,20); p.lineTo(3,20); p.close();
-                    cv.drawPath(p,stroke);
-                    p.reset(); p.moveTo(12,10); p.lineTo(12,15); cv.drawPath(p,stroke);
-                    cv.drawCircle(12,17.6f,1f,fill); break;
+                    stroke.setStrokeWidth(2.2f);
+                    cv.drawCircle(12,12,9,stroke);
+                    p.moveTo(12,5); p.lineTo(12,14); cv.drawPath(p,stroke);
+                    cv.drawCircle(12,18.5f,1.1f,fill); break;
                 case TRASH:
-                    p.moveTo(4,7); p.lineTo(20,7);
-                    p.moveTo(9,7); p.lineTo(9,4); p.lineTo(15,4); p.lineTo(15,7);
-                    p.moveTo(6,7); p.lineTo(7,20); p.lineTo(17,20); p.lineTo(18,7);
-                    p.moveTo(10,11); p.lineTo(10,17); p.moveTo(14,11); p.lineTo(14,17);
+                    stroke.setStrokeWidth(2.2f);
+                    p.moveTo(4.5f,6.5f); p.lineTo(19.5f,6.5f);
+                    p.moveTo(9.5f,6); p.lineTo(9.5f,4); p.lineTo(14.5f,4); p.lineTo(14.5f,6);
+                    p.moveTo(6.5f,6.5f); p.lineTo(7.5f,20); p.lineTo(16.5f,20); p.lineTo(17.5f,6.5f);
+                    p.moveTo(10,10.5f); p.lineTo(10,16.5f);
+                    p.moveTo(14,10.5f); p.lineTo(14,16.5f);
                     cv.drawPath(p,stroke); break;
                 case PAUSE:
                     cv.drawRoundRect(new RectF(6.5f,5,9.5f,19),1.5f,1.5f,fill);
@@ -279,45 +326,102 @@ final class Ui {
                     cv.drawCircle(12,12,8.5f,stroke);
                     p.moveTo(6,6); p.lineTo(18,18); cv.drawPath(p,stroke); break;
                 case SYNC:
-                    cv.drawArc(new RectF(5,5,19,19),-35,295,false,stroke);
-                    p.moveTo(18.6f,4.6f); p.lineTo(18.2f,9); p.lineTo(14.2f,7.2f);
+                    stroke.setStrokeWidth(2.4f);
+                    cv.drawArc(new RectF(4,4,20,20),-40,300,false,stroke);
+                    p.moveTo(20,3); p.lineTo(20,7.5f); p.lineTo(15.5f,7.5f);
                     cv.drawPath(p,stroke); break;
-                case SCAN:
+                case SCAN: // search
+                    stroke.setStrokeWidth(2.3f);
                     cv.drawCircle(11,11,6.5f,stroke);
-                    p.moveTo(16,16); p.lineTo(21,21); cv.drawPath(p,stroke); break;
+                    p.moveTo(16,16); p.lineTo(20.5f,20.5f); cv.drawPath(p,stroke); break;
                 case INFO:
                     cv.drawCircle(12,12,9,stroke);
                     cv.drawCircle(12,8,1.1f,fill);
                     p.moveTo(12,11.5f); p.lineTo(12,16.5f); cv.drawPath(p,stroke); break;
-                case CLOUD:
-                    cv.drawCircle(9,14.5f,4.5f,fill); cv.drawCircle(14.5f,11,5,fill);
-                    cv.drawCircle(17.5f,14.5f,3.5f,fill);
-                    cv.drawRect(7,13.5f,19,18.5f,fill); break;
+                case CLOUD: case CLOUD_CHECK:
+                    stroke.setStrokeWidth(2.1f);
+                    p.moveTo(7,18); p.arcTo(new RectF(2.5f,9.5f,11.5f,18.5f),90,180,false);
+                    p.arcTo(new RectF(7.5f,3.5f,18.5f,14.5f),180,150,false);
+                    p.arcTo(new RectF(13.7f,7.2f,21.3f,18.8f),-60,150,false);
+                    p.lineTo(7,18); cv.drawPath(p,stroke);
+                    if(kind==CLOUD_CHECK){
+                        stroke.setStrokeWidth(2.2f); p.reset();
+                        p.moveTo(9.5f,14); p.lineTo(11.5f,16); p.lineTo(15,12.5f);
+                        cv.drawPath(p,stroke);
+                    }
+                    break;
                 case PHONE:
                     cv.drawRoundRect(new RectF(7,3,17,21),2.5f,2.5f,stroke);
                     p.moveTo(10.5f,18.2f); p.lineTo(13.5f,18.2f); cv.drawPath(p,stroke); break;
-                case FOLDER_FILL: {
-                    fill.setColor(SECONDARY);
-                    p.moveTo(2,9); p.lineTo(2,6); p.quadTo(2,4,4,4); p.lineTo(8.5f,4);
-                    p.lineTo(10.5f,6.5f); p.lineTo(20,6.5f); p.quadTo(22,6.5f,22,8.5f);
-                    p.lineTo(22,9); p.close(); cv.drawPath(p,fill);
-                    Path front=new Path();
-                    front.moveTo(2,9); front.lineTo(22,9); front.lineTo(20.4f,18.1f);
-                    front.quadTo(20.1f,20,18.4f,20); front.lineTo(5.2f,20);
-                    front.quadTo(3.6f,20,3.2f,18.5f); front.close();
-                    fill.setColor(ACCENT);
-                    cv.drawPath(front,fill);
-                    stroke.setColor(0xFFF8F6EE); stroke.setStrokeWidth(1.4f);
-                    p.reset();
-                    p.moveTo(8.5f,13); p.lineTo(15.5f,13);
-                    p.moveTo(13.5f,11); p.lineTo(15.5f,13); p.lineTo(13.5f,15);
-                    p.moveTo(15.5f,16.8f); p.lineTo(8.5f,16.8f);
-                    p.moveTo(10.5f,14.8f); p.lineTo(8.5f,16.8f); p.lineTo(10.5f,18.8f);
-                    cv.drawPath(p,stroke); break; }
-                case FILTER:
-                    p.moveTo(4,5); p.lineTo(20,5); p.lineTo(13.5f,12.5f);
-                    p.lineTo(13.5f,19); p.lineTo(10.5f,17.5f); p.lineTo(10.5f,12.5f);
-                    p.close(); cv.drawPath(p,stroke); break;
+                case FILTER: // sliders
+                    stroke.setStrokeWidth(2.2f);
+                    p.moveTo(4,7); p.lineTo(17,7); p.moveTo(4,12); p.lineTo(13,12);
+                    p.moveTo(4,17); p.lineTo(19,17);
+                    cv.drawPath(p,stroke);
+                    cv.drawCircle(19.5f,7,2,stroke); cv.drawCircle(15.5f,12,2,stroke);
+                    cv.drawCircle(21,17,1.6f,stroke); break;
+                case PHOTO:
+                    stroke.setStrokeWidth(2f);
+                    cv.drawRoundRect(new RectF(3.5f,5,20.5f,19),3,3,stroke);
+                    cv.drawCircle(9,10,1.8f,stroke);
+                    p.moveTo(5,17); p.lineTo(9.5f,12.5f); p.lineTo(12.5f,15.5f);
+                    p.lineTo(16,12); p.lineTo(19,15.5f); cv.drawPath(p,stroke); break;
+                case VIDEO:
+                    stroke.setStrokeWidth(2f);
+                    cv.drawRoundRect(new RectF(3.5f,6,16.5f,18),3,3,stroke);
+                    p.moveTo(16.5f,10.5f); p.lineTo(20.5f,8); p.lineTo(20.5f,16);
+                    p.lineTo(16.5f,13.5f); cv.drawPath(p,stroke); break;
+                case DOC:
+                    stroke.setStrokeWidth(2f);
+                    p.moveTo(7,3.5f); p.lineTo(14,3.5f); p.lineTo(19,8);
+                    p.lineTo(19,20.5f); p.lineTo(7,20.5f); p.close();
+                    p.moveTo(13.5f,3.5f); p.lineTo(13.5f,8.5f); p.lineTo(19,8.5f);
+                    p.moveTo(10,13); p.lineTo(15,13);
+                    p.moveTo(10,16.5f); p.lineTo(15,16.5f);
+                    cv.drawPath(p,stroke); break;
+                case AUDIO:
+                    stroke.setStrokeWidth(2f);
+                    p.moveTo(9,18.5f); p.lineTo(9,6); p.lineTo(19,4);
+                    p.lineTo(19,15.5f); cv.drawPath(p,stroke);
+                    cv.drawCircle(6.5f,18.5f,2.8f,stroke);
+                    cv.drawCircle(16.5f,15.5f,2.8f,stroke); break;
+                case STAR:
+                    stroke.setStrokeWidth(2f);
+                    p.moveTo(12,3.5f); p.lineTo(14,9); p.lineTo(19.5f,9.5f);
+                    p.lineTo(15.3f,13); p.lineTo(16.5f,18.5f); p.lineTo(12,15.8f);
+                    p.lineTo(7.5f,18.5f); p.lineTo(8.7f,13); p.lineTo(4.5f,9.5f);
+                    p.lineTo(10,9); p.close(); cv.drawPath(p,stroke); break;
+                case WIFI:
+                    stroke.setStrokeWidth(2.2f);
+                    cv.drawArc(new RectF(-2,-4.5f,26,23.5f),215,110,false,stroke);
+                    cv.drawArc(new RectF(2.5f,1,21.5f,20),215,110,false,stroke);
+                    cv.drawArc(new RectF(7,6.5f,17,16.5f),215,110,false,stroke);
+                    cv.drawCircle(12,19.4f,1.3f,fill); break;
+                case BELL:
+                    stroke.setStrokeWidth(2.2f);
+                    p.moveTo(6,16); p.lineTo(6,11);
+                    p.arcTo(new RectF(6,3,18,15),180,180,false);
+                    p.lineTo(18,16); p.lineTo(19.5f,19); p.lineTo(4.5f,19); p.close();
+                    cv.drawPath(p,stroke);
+                    cv.drawArc(new RectF(9.8f,18.8f,14.2f,23.2f),20,140,false,stroke); break;
+                case SLIDERS:
+                    stroke.setStrokeWidth(2.2f);
+                    p.moveTo(4,7); p.lineTo(17,7); p.moveTo(4,12); p.lineTo(13,12);
+                    p.moveTo(4,17); p.lineTo(19,17); cv.drawPath(p,stroke);
+                    cv.drawCircle(19.5f,7,2,stroke); cv.drawCircle(15.5f,12,2,stroke);
+                    cv.drawCircle(21,17,1.6f,stroke); break;
+                case CHEV:
+                    stroke.setStrokeWidth(2.6f);
+                    p.moveTo(9,5); p.lineTo(16,12); p.lineTo(9,19);
+                    cv.drawPath(p,stroke); break;
+                case PLUS:
+                    stroke.setStrokeWidth(2.4f);
+                    p.moveTo(12,5); p.lineTo(12,19); p.moveTo(5,12); p.lineTo(19,12);
+                    cv.drawPath(p,stroke); break;
+                case X:
+                    stroke.setStrokeWidth(2.6f);
+                    p.moveTo(6,6); p.lineTo(18,18); p.moveTo(18,6); p.lineTo(6,18);
+                    cv.drawPath(p,stroke); break;
             }
             cv.restore();
         }
@@ -364,19 +468,18 @@ final class Ui {
         protected void onDraw(Canvas cv){
             int w=getWidth(),h=getHeight(); if(w==0||h==0) return;
             float d=getResources().getDisplayMetrics().density;
-            float strokeW=12*d, pad=strokeW/2f+2*d;
+            float strokeW=13*d, pad=strokeW/2f+1*d;
             RectF rect=new RectF(pad,pad,w-pad,h-pad);
             // Earthy ring: multi-stop sweep deep green -> sage ->
             // terracotta over a pale sand track. No glow or shimmer.
             paint.setStrokeWidth(strokeW); paint.setShader(null);
-            paint.setColor(MUTED_SURFACE);
+            paint.setColor(0x40D9C9B2); // sand 25% track on deep-green hero
             cv.drawArc(rect,0,360,false,paint);
             if(shown>0f){
                 android.graphics.SweepGradient sweep=
                     new android.graphics.SweepGradient(w/2f,h/2f,
-                        new int[]{dark?SECONDARY:PRIMARY,SECONDARY,ACCENT,
-                            dark?SAND:PRIMARY},
-                        new float[]{0f,0.45f,0.8f,1f});
+                        new int[]{SAGE,SAND,TERRA,SAGE},
+                        new float[]{0f,0.55f,0.92f,1f});
                 android.graphics.Matrix m=new android.graphics.Matrix();
                 m.setRotate(-90,w/2f,h/2f); sweep.setLocalMatrix(m);
                 paint.setShader(sweep);
@@ -599,6 +702,8 @@ final class Ui {
     static class SquashToggle extends View {
         interface Listener { void onChanged(boolean on); }
         private boolean checked=false;
+        private int onColor=SAGE;
+        void setOnColor(int c){ onColor=c; invalidate(); }
         private float pos=0f;          // 0 = off, 1 = on
         private float stretch=0f;      // liquid squash amount 0..1
         private Listener listener;
@@ -654,7 +759,7 @@ final class Ui {
             super.performClick(); toggle(); return true;
         }
         public boolean onTouchEvent(MotionEvent ev){
-            float trackW=52*density;
+            float trackW=58*density;
             switch(ev.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
                     downX=ev.getX(); startPos=pos; dragging=true; moved=false;
@@ -691,36 +796,30 @@ final class Ui {
             return super.onTouchEvent(ev);
         }
         protected void onMeasure(int wSpec,int hSpec){
-            // 56x48dp: visual track 52x30 centred in a 48dp touch target.
-            setMeasuredDimension((int)(56*density),(int)(48*density));
+            // Preview track 58x34 in a 48dp touch target.
+            setMeasuredDimension((int)(62*density),(int)(48*density));
         }
         protected void onDraw(Canvas cv){
-            float trackW=52*density, trackH=30*density;
+            float trackW=58*density, trackH=34*density;
             float left=(getWidth()-trackW)/2f, top=(getHeight()-trackH)/2f;
             float clamped=Math.max(0f,Math.min(1f,pos));
             // Track morphs muted -> sage as the thumb travels.
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(lerp(MUTED_SURFACE,SECONDARY,clamped));
+            paint.setColor(lerp(dark?0xFF46523F:SAND,onColor,clamped));
             cv.drawRoundRect(new RectF(left,top,left+trackW,top+trackH),
                 trackH/2f,trackH/2f,paint);
-            if(clamped<0.02f){ // thin border keeps the off state visible on ivory
-                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(density);
-                paint.setColor(BORDER);
-                cv.drawRoundRect(new RectF(left,top,left+trackW,top+trackH),
-                    trackH/2f,trackH/2f,paint);
-                paint.setStyle(Paint.Style.FILL);
-            }
+
             // Thumb: circle that stretches wide + squashes flat (liquid).
-            float thumb=24*density;
-            float tw=thumb+stretch*13*density;
+            float thumb=26*density;
+            float tw=thumb+stretch*12*density;
             float th=thumb-stretch*5*density;
-            float travel=trackW-6*density-thumb;
-            float cx=left+3*density+thumb/2f+travel*pos;
+            float travel=trackW-8*density-thumb;
+            float cx=left+4*density+thumb/2f+travel*pos;
             // Keep the stretched thumb inside the track at the ends.
             cx=Math.max(left+tw/2f+2*density,
                  Math.min(left+trackW-tw/2f-2*density,cx));
             float cy=getHeight()/2f;
-            paint.setColor(0xFFF8F6EE);
+            paint.setColor(0xFFFFFDF6);
             cv.drawRoundRect(new RectF(cx-tw/2f,cy-th/2f,cx+tw/2f,cy+th/2f),
                 th/2f,th/2f,paint);
         }
@@ -741,7 +840,7 @@ final class Ui {
         CheckRow(Context c,String label,boolean value){
             super(c); setOrientation(HORIZONTAL);
             setGravity(android.view.Gravity.CENTER_VERTICAL);
-            setPadding(0,dp(c,S1),0,dp(c,S1));
+            setPadding(0,dp(c,6),0,dp(c,6));
             TextView t=new TextView(c); t.setText(label); t.setTextSize(BODY);
             t.setTextColor(TEXT);
             addView(t,new LinearLayout.LayoutParams(0,-2,1f));
@@ -769,12 +868,11 @@ final class Ui {
             super(c);
             setText(label); setAllCaps(false); setTextSize(BODY);
             setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            setTextColor(ERROR);
+            setTextColor(TERRA_TEXT);
             GradientDrawable bg=new GradientDrawable();
-            bg.setColor(ERROR_BG); bg.setCornerRadius(dp(c,12));
-            bg.setStroke(Math.max(1,dp(c,1)/2),ERROR);
+            bg.setColor(TERRA_TINT); bg.setCornerRadius(dp(c,999));
             setBackground(bg);
-            setMinHeight(dp(c,S7));
+            setMinHeight(dp(c,52));
             setPadding(dp(c,S4),dp(c,S2),dp(c,S4),dp(c,S2));
             setContentDescription(label+". Press and hold to confirm.");
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -817,8 +915,8 @@ final class Ui {
         }
         protected void onDraw(Canvas cv){
             if(progress>0f){
-                float r=12*getResources().getDisplayMetrics().density;
-                fillPaint.setColor((ERROR&0x00FFFFFF)|0x55000000);
+                float r=getHeight()/2f;
+                fillPaint.setColor(TERRA);
                 cv.save();
                 Path clip=new Path();
                 clip.addRoundRect(new RectF(0,0,getWidth(),getHeight()),r,r,Path.Direction.CW);
