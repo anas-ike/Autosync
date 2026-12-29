@@ -207,20 +207,9 @@ public class MainActivity extends Activity {
     private Bitmap profileBmpCache; private long profileBmpStamp=-1;
     java.io.File profilePhotoFile(){ return new java.io.File(getFilesDir(),"profile.jpg"); }
     String profileName(){
+        // Device profile only (editable in More) — never the cloud account.
         String n=store.get("profileName").trim();
-        if(!n.isEmpty()) return n;
-        List<Models.Account> acc=store.accounts();
-        if(!acc.isEmpty()){
-            Models.Account a=acc.get(0);
-            if(!a.name.isEmpty()&&!a.name.contains("@")) return a.name;
-            String id=!a.googleAccount.isEmpty()?a.googleAccount:a.username;
-            if(id!=null&&id.contains("@")){
-                String local=id.substring(0,id.indexOf('@')).replaceAll("[._-]+"," ").trim();
-                if(!local.isEmpty())
-                    return Character.toUpperCase(local.charAt(0))+local.substring(1);
-            }
-        }
-        return "Lights";
+        return n.isEmpty()?"Lights":n;
     }
     Bitmap profileBitmap(){
         java.io.File f=profilePhotoFile();
@@ -258,7 +247,7 @@ public class MainActivity extends Activity {
         box.setBackground(selectorSurface(BG,34,true));
         box.setPadding(dp(20),dp(14),dp(20),dp(24));
         box.addView(text("Profile",24,TEXT,true));
-        box.addView(textF("Shown on Home. Stored only on this device.",13.5f,MUTED,true));
+        box.addView(textF("Device profile shown on Home and More. Stored only on this device — separate from cloud accounts.",13.5f,MUTED,true));
         LinearLayout rowP=new LinearLayout(this); rowP.setOrientation(LinearLayout.HORIZONTAL);
         rowP.setGravity(Gravity.CENTER_VERTICAL); rowP.setPadding(0,dp(16),0,dp(6));
         rowP.addView(avatarView(64));
@@ -275,7 +264,7 @@ public class MainActivity extends Activity {
         }
         box.addView(rowP);
         EditText nameIn=input("Your name",store.get("profileName"),false);
-        nameIn.setHint("Your name (blank = cloud account)");
+        nameIn.setHint("Your name");
         box.addView(nameIn);
         Button save=terraButton("Save profile");
         save.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(56)));
@@ -3051,14 +3040,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams wlp=new LinearLayout.LayoutParams(0,-2,1f);
         wlp.leftMargin=dp(14); who.setLayoutParams(wlp);
         who.addView(text(profileName(),17,TEXT,true));
-        String sub=accounts.isEmpty()?"No cloud connected"
-            :maskEmail(accounts.get(0).label())+" · Cloud connected";
+        String sub="Device profile · tap to edit name & photo";
         TextView subV=text(sub,13,MUTED,true);
         subV.setSingleLine(true); subV.setEllipsize(android.text.TextUtils.TruncateAt.END);
         who.addView(subV); profile.addView(who);
         profile.addView(accounts.isEmpty()
-            ?pillView("Not connected",Ui.TERRA_TINT,Ui.TERRA_TEXT)
-            :pillView("Connected",Ui.SAGE_TINT,Ui.SAGE_TEXT));
+            ?pillView("No cloud",Ui.TERRA_TINT,Ui.TERRA_TEXT)
+            :pillView(accounts.size()+" cloud"+(accounts.size()==1?"":"s"),Ui.SAGE_TINT,Ui.SAGE_TEXT));
         profile.setContentDescription("Profile. Tap to edit name and photo.");
         Ui.pressable(profile);
         profile.setOnClickListener(v->profileEditor());

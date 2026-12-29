@@ -224,7 +224,7 @@ public class CloudRemote implements Remote {
         String pid=folder.equals("/")?"root":driveId(folder);
         List<Entry> out=new ArrayList<>(); String page=null;
         do{
-            String url="https://www.googleapis.com/drive/v3/files?pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink,hasThumbnail,md5Checksum,starred,shared,owners(displayName,emailAddress))&q="
+            String url="https://www.googleapis.com/drive/v3/files?pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink,hasThumbnail,md5Checksum,starred,shared,owners(displayName,emailAddress),imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))&q="
                 +Http.enc("'"+pid+"' in parents and trashed=false");
             if(page!=null) url+="&pageToken="+Http.enc(page);
             JSONObject o=call("GET",url,null);
@@ -241,6 +241,11 @@ public class CloudRemote implements Remote {
                 en.id=x.optString("id"); en.mime=x.optString("mimeType");
                 en.thumbUrl=x.optString("thumbnailLink"); en.hash=x.optString("md5Checksum");
                 en.created=parseDate(x.optString("createdTime"));
+                JSONObject im=x.optJSONObject("imageMediaMetadata");
+                if(im!=null){ en.width=im.optInt("width"); en.height=im.optInt("height"); }
+                JSONObject vm=x.optJSONObject("videoMediaMetadata");
+                if(vm!=null){ en.width=vm.optInt("width"); en.height=vm.optInt("height");
+                    en.durationMs=vm.optLong("durationMillis"); }
                 en.starred=x.optBoolean("starred"); en.shared=x.optBoolean("shared");
                 JSONArray ow=x.optJSONArray("owners");
                 if(ow!=null&&ow.length()>0) en.owner=ow.getJSONObject(0).optString("displayName",
@@ -260,7 +265,7 @@ public class CloudRemote implements Remote {
     }
     private List<Entry> oneList(String folder) throws Exception {
         List<Entry> out=new ArrayList<>();
-        String url=oneUrl(folder,"/children")+"?$top=999&$expand=thumbnails&$select=id,name,size,lastModifiedDateTime,createdDateTime,folder,file,@microsoft.graph.downloadUrl";
+        String url=oneUrl(folder,"/children")+"?$top=999&$expand=thumbnails&$select=id,name,size,lastModifiedDateTime,createdDateTime,folder,file,image,video,@microsoft.graph.downloadUrl";
         while(url!=null){
             JSONObject o=call("GET",url,null);
             JSONArray v=o.optJSONArray("value");
@@ -276,6 +281,11 @@ public class CloudRemote implements Remote {
                 if(file!=null){ en.mime=file.optString("mimeType");
                     JSONObject h=file.optJSONObject("hashes");
                     if(h!=null) en.hash=h.optString("sha1Hash",h.optString("quickXorHash")); }
+                JSONObject img=x.optJSONObject("image");
+                if(img!=null){ en.width=img.optInt("width"); en.height=img.optInt("height"); }
+                JSONObject vid=x.optJSONObject("video");
+                if(vid!=null){ en.width=vid.optInt("width"); en.height=vid.optInt("height");
+                    en.durationMs=vid.optLong("duration"); }
                 JSONArray th=x.optJSONArray("thumbnails");
                 if(th!=null&&th.length()>0){ JSONObject t=th.getJSONObject(0);
                     JSONObject med=t.optJSONObject("medium"); if(med==null)med=t.optJSONObject("small");
@@ -716,7 +726,16 @@ public class CloudRemote implements Remote {
         }
         return in;
     }
+    private final java.util.Map<String,Object[]> linkCache=new java.util.concurrent.ConcurrentHashMap<>();
     private String tempLink(String path) throws Exception {
+        Object[] hit=linkCache.get(path);
+        if(hit!=null&&(Long)hit[1]>System.currentTimeMillis()) return (String)hit[0];
+        String link=tempLinkFresh(path);
+        if(link!=null&&!link.isEmpty())
+            linkCache.put(path,new Object[]{link,System.currentTimeMillis()+3*3600_000L});
+        return link;
+    }
+    private String tempLinkFresh(String path) throws Exception {
         switch(a.provider){
             case "Dropbox": {
                 JSONObject o=call("POST","https://api.dropboxapi.com/2/files/get_temporary_link",

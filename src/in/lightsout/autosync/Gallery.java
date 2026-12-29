@@ -23,7 +23,12 @@ public class Gallery {
     static final int REQ_POOL_TREE=21, REQ_RESTORE_TREE=22;
     final MainActivity act; final Store store;
     LinearLayout content;
-    final ExecutorService exec=Executors.newFixedThreadPool(4);
+    final ExecutorService exec=Executors.newFixedThreadPool(8);
+    final ExecutorService streamExec=Executors.newFixedThreadPool(4);
+    final Map<String,List<Item>> listingCache=new ConcurrentHashMap<>();
+    final Map<String,Float> aspects=new ConcurrentHashMap<>();
+    final Handler uiHandler=new Handler(Looper.getMainLooper());
+    boolean aspectRenderPending=false;
     final android.util.LruCache<String,Bitmap> memCache=
         new android.util.LruCache<String,Bitmap>(24*1024*1024){
             protected int sizeOf(String k,Bitmap b){ return b.getByteCount(); } };
@@ -44,7 +49,28 @@ public class Gallery {
         String name(){ return rel!=null?Remote.name(rel):entry.name(); }
     }
 
-    Gallery(MainActivity a){ act=a; store=new Store(a); grid=!store.get("galleryList").equals("1"); }
+    Gallery(MainActivity a){ act=a; store=new Store(a); grid=!store.get("galleryList").equals("1");
+        try{ JSONObject o=new JSONObject(store.get("galleryAspects"));
+            Iterator<String> k=o.keys(); while(k.hasNext()){ String key=k.next();
+                aspects.put(key,(float)o.optDouble(key,1)); } }catch(Exception ignored){} }
+    void saveAspect(String key,float ar){
+        if(ar<=0||Float.isNaN(ar)) return;
+        Float old=aspects.put(key,ar);
+        if(old!=null&&Math.abs(old-ar)<0.03f) return;
+        try{ JSONObject o=new JSONObject();
+            int n=0; for(Map.Entry<String,Float> e:aspects.entrySet()){
+                if(++n>800) break; o.put(e.getKey(),e.getValue().doubleValue()); }
+            store.put("galleryAspects",o.toString()); }catch(Exception ignored){}
+        if(grid&&!aspectRenderPending){ aspectRenderPending=true;
+            uiHandler.postDelayed(()->{ aspectRenderPending=false;
+                if(itemsBox!=null&&!loading) renderItems(); },450); }
+    }
+    float aspectOf(Item it){
+        if(it.entry.width>0&&it.entry.height>0)
+            return (float)it.entry.width/it.entry.height;
+        Float a=aspects.get(itemKey(it)); if(a!=null&&a>0) return a;
+        return isVideo(it.name().toLowerCase(Locale.US))?0.75f:1f;
+    }
 
     int dp(int v){ return act.dp(v); }
     TextView text(String s,int sz,int c,boolean b){ return act.text(s,sz,c,b); }
@@ -266,9 +292,101 @@ public class Gallery {
         itemsBox=new LinearLayout(act); itemsBox.setOrientation(LinearLayout.VERTICAL);
         content.addView(itemsBox); renderItems();
     }
+
+    // ---- listing cache: memory + disk, instant back/forward ----
+    File listingFile(String key){
+        File dir=new File(act.getCacheDir(),"listings"); dir.mkdirs();
+        return new File(dir,cacheFile(key).getName()+".json");
+    }
+    String browseKey(Models.Account a,String p){ return "browse|"+a.id+"|"+p; }
+    String unifiedKey(){ List<String> ids=new ArrayList<>(selectedIds());
+        Collections.sort(ids); return "unified|"+String.join(",",ids); }
+    List<Item> cachedListing(String key){
+        List<Item> mem=listingCache.get(key); if(mem!=null) return mem;
+        try{
+            File f=listingFile(key); if(!f.exists()) return null;
+            JSONObject o=new JSONObject(new String(
+                java.nio.file.Files.readAllBytes(f.toPath()),"UTF-8"));
+            JSONArray arr=o.optJSONArray("items"); if(arr==null) return null;
+            List<Item> out=new ArrayList<>();
+            for(int i=0;i<arr.length();i++){
+                JSONObject x=arr.getJSONObject(i);
+                Models.Account a=store.account(x.optString("acc")); if(a==null) continue;
+                Remote.Entry e=new Remote.Entry(x.optString("path"),x.optBoolean("dir"),
+                    x.optLong("size"),x.optLong("mtime"));
+                e.id=x.optString("id"); e.mime=x.optString("mime");
+                e.thumbUrl=x.optString("thumb"); e.downloadUrl=x.optString("dl");
+                e.owner=x.optString("owner"); e.hash=x.optString("hash");
+                e.created=x.optLong("created"); e.starred=x.optBoolean("star");
+                e.shared=x.optBoolean("shared"); e.childCount=x.optInt("cc",-1);
+                e.width=x.optInt("w"); e.height=x.optInt("h"); e.durationMs=x.optLong("dur");
+                Item it=new Item(a,e);
+                if(x.has("rel")) it.rel=x.optString("rel");
+                out.add(it);
+            }
+            listingCache.put(key,out); return out;
+        }catch(Exception e){ return null; }
+    }
+    void putListing(String key,List<Item> list){
+        listingCache.put(key,new ArrayList<>(list));
+        exec.execute(()->{ try{
+            JSONArray arr=new JSONArray();
+            for(Item it:list){ Remote.Entry e=it.entry; JSONObject x=new JSONObject();
+                x.put("acc",it.account.id); x.put("path",e.path); x.put("dir",e.dir);
+                x.put("size",e.size); x.put("mtime",e.mtime); x.put("id",e.id);
+                x.put("mime",e.mime); x.put("thumb",e.thumbUrl); x.put("dl",e.downloadUrl);
+                x.put("owner",e.owner); x.put("hash",e.hash); x.put("created",e.created);
+                x.put("star",e.starred); x.put("shared",e.shared); x.put("cc",e.childCount);
+                x.put("w",e.width); x.put("h",e.height); x.put("dur",e.durationMs);
+                if(it.rel!=null) x.put("rel",it.rel);
+                arr.put(x); }
+            JSONObject o=new JSONObject(); o.put("t",System.currentTimeMillis());
+            o.put("items",arr);
+            try(FileOutputStream fo=new FileOutputStream(listingFile(key))){
+                fo.write(o.toString().getBytes("UTF-8")); }
+        }catch(Exception ignored){} });
+    }
+    String signature(List<Item> list){
+        StringBuilder b=new StringBuilder();
+        for(Item it:list) b.append(it.account.id).append('|').append(it.entry.path)
+            .append('|').append(it.entry.size).append('|').append(it.entry.mtime)
+            .append('|').append(it.entry.dir).append(';');
+        return b.toString();
+    }
+    void invalidateListings(String accountId){
+        for(String k:new ArrayList<>(listingCache.keySet()))
+            if(k.contains(accountId)||k.startsWith("unified|")){
+                listingCache.remove(k); listingFile(k).delete(); }
+    }
+    void prefetchFolders(Models.Account acc,List<Item> list){
+        int n=0;
+        for(Item it:list){
+            if(n>=12) break;
+            if(it.entry.dir&&cachedListing(browseKey(acc,it.entry.path))==null){
+                n++; final String p=it.entry.path;
+                exec.execute(()->{ Remote r=null;
+                    try{ r=SyncEngine.remoteFor(acc,store); r.connect();
+                        List<Remote.Entry> sub=r.list(p);
+                        sub.sort((x,y)->x.dir!=y.dir?(x.dir?-1:1)
+                            :x.name().compareToIgnoreCase(y.name()));
+                        List<Item> out=new ArrayList<>();
+                        for(Remote.Entry e:sub) out.add(new Item(acc,e));
+                        putListing(browseKey(acc,p),out);
+                    }catch(Exception ignored){} finally { if(r!=null)r.close(); } });
+            }
+        }
+        int m=0;
+        for(Item it:list){ if(m>=24)break;
+            if(!it.entry.dir&&isMedia(it.name().toLowerCase(Locale.US))){
+                m++; loadThumb(it,new ImageView(act),480); } }
+    }
     void loadBrowse(){
-        loading=true; loadError=null; items=new ArrayList<>(); rebuild();
         final Models.Account acc=browseAccount; final String path=browsePath;
+        List<Item> cached=cachedListing(browseKey(acc,path));
+        if(cached!=null){ // instant render, refresh silently behind
+            items=new ArrayList<>(cached); loading=false; loadError=null; rebuild();
+        } else { loading=true; loadError=null; items=new ArrayList<>(); rebuild(); }
+        final boolean hadCache=cached!=null;
         exec.execute(()->{
             Remote r=null;
             try{
@@ -277,23 +395,33 @@ public class Gallery {
                 list.sort((x,y)->x.dir!=y.dir?(x.dir?-1:1):x.name().compareToIgnoreCase(y.name()));
                 List<Item> out=new ArrayList<>();
                 for(Remote.Entry e:list) out.add(new Item(acc,e));
-                act.runOnUiThread(()->{ if(mode.equals("browse")&&path.equals(browsePath)){
-                    items=out; loading=false; renderItems(); }});
-                // counts async (skeleton meta until filled)
+                List<Item> prev=cachedListing(browseKey(acc,path));
+                boolean changed=prev==null||!signature(prev).equals(signature(out));
+                putListing(browseKey(acc,path),out);
+                act.runOnUiThread(()->{ if(mode.equals("browse")&&path.equals(browsePath)
+                        &&acc==browseAccount){
+                    if(changed||loading){ items=out; loading=false; loadError=null; renderItems(); }
+                }});
                 List<Remote.Entry> folders=new ArrayList<>();
                 for(Remote.Entry e:list) if(e.dir&&e.childCount<0){e.metaPending=true;folders.add(e);}
                 if(!folders.isEmpty()){
                     try{ r.fillChildCounts(folders); }catch(Exception ignored){}
                     for(Remote.Entry e:folders)e.metaPending=false;
-                    act.runOnUiThread(()->{ if(mode.equals("browse")) renderItems(); });
+                    putListing(browseKey(acc,path),out);
+                    act.runOnUiThread(()->{ if(mode.equals("browse")&&path.equals(browsePath)) renderItems(); });
                 }
+                prefetchFolders(acc,out);
             }catch(Exception e){
-                act.runOnUiThread(()->{ loading=false; loadError=plain(e); renderItems(); });
+                if(!hadCache) act.runOnUiThread(()->{ loading=false; loadError=plain(e); renderItems(); });
             } finally { if(r!=null)r.close(); }
         });
     }
     void loadUnified(){
-        loading=true; loadError=null; items=new ArrayList<>(); rebuild();
+        final String key=unifiedKey();
+        List<Item> cached=cachedListing(key);
+        if(cached!=null){ items=new ArrayList<>(cached); loading=false; loadError=null; rebuild(); }
+        else { loading=true; loadError=null; items=new ArrayList<>(); rebuild(); }
+        final boolean hadCache=cached!=null;
         Set<String> sel=selectedIds();
         exec.execute(()->{
             List<Item> out=Collections.synchronizedList(new ArrayList<>());
@@ -314,8 +442,17 @@ public class Gallery {
             }
             for(Future<?> f:futs) try{f.get();}catch(Exception ignored){}
             out.sort((x,y)->Long.compare(y.entry.mtime,x.entry.mtime));
+            List<Item> prev=cachedListing(key);
+            boolean changed=prev==null||!signature(prev).equals(signature(out));
+            putListing(key,out);
             act.runOnUiThread(()->{ if(mode.equals("unified")){
-                items=new ArrayList<>(out); loading=false; renderItems(); }});
+                if(changed||loading){ items=new ArrayList<>(out); loading=false; renderItems(); }
+                else loading=false;
+            }});
+            int m=0;
+            for(Item it:out){ if(m>=24)break;
+                if(isMedia(it.name().toLowerCase(Locale.US))){
+                    m++; loadThumb(it,new ImageView(act),480); } }
         });
     }
     String plain(Exception e){
@@ -359,17 +496,52 @@ public class Gallery {
                 14,MainActivity.MUTED,false)); return;
         }
         if(grid){
-            for(int i=0;i<list.size();i+=3){
-                LinearLayout rowL=new LinearLayout(act); rowL.setOrientation(LinearLayout.HORIZONTAL);
-                rowL.setPadding(0,dp(8),0,0);
-                for(int j=0;j<3;j++){
-                    if(i+j<list.size()) rowL.addView(gridCell(list.get(i+j)),
-                        new LinearLayout.LayoutParams(0,-2,1f));
-                    else rowL.addView(new Space(act),new LinearLayout.LayoutParams(0,1,1f));
-                    if(j<2){ Space sp=new Space(act);
-                        rowL.addView(sp,new LinearLayout.LayoutParams(dp(8),1)); }
+            List<Item> folders=new ArrayList<>(), media=new ArrayList<>(), other=new ArrayList<>();
+            for(Item it:list){
+                if(it.entry.dir) folders.add(it);
+                else if(isImage(it.name().toLowerCase(Locale.US))
+                        ||isVideo(it.name().toLowerCase(Locale.US))) media.add(it);
+                else other.add(it);
+            }
+            if(!folders.isEmpty()){
+                itemsBox.addView(text("Folders",15,MainActivity.TEXT,true));
+                HorizontalScrollView hsv=new HorizontalScrollView(act);
+                hsv.setHorizontalScrollBarEnabled(false);
+                LinearLayout fr=new LinearLayout(act); fr.setOrientation(LinearLayout.HORIZONTAL);
+                fr.setPadding(0,dp(8),0,dp(4));
+                for(Item it:folders){ View c=folderCard(it);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(152),-2);
+                    lp.rightMargin=dp(10); fr.addView(c,lp); }
+                hsv.addView(fr); itemsBox.addView(hsv);
+            }
+            if(!media.isEmpty()){
+                if(!folders.isEmpty()) itemsBox.addView(text("Photos & videos",15,MainActivity.TEXT,true));
+                // staggered 2-column masonry, portrait/landscape by aspect
+                LinearLayout cols=new LinearLayout(act); cols.setOrientation(LinearLayout.HORIZONTAL);
+                cols.setPadding(0,dp(8),0,0);
+                LinearLayout colA=new LinearLayout(act); colA.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout colB=new LinearLayout(act); colB.setOrientation(LinearLayout.VERTICAL);
+                cols.addView(colA,new LinearLayout.LayoutParams(0,-2,1f));
+                Space gap=new Space(act); cols.addView(gap,new LinearLayout.LayoutParams(dp(8),1));
+                cols.addView(colB,new LinearLayout.LayoutParams(0,-2,1f));
+                int screenDp=(int)(act.getResources().getDisplayMetrics().widthPixels
+                    /act.getResources().getDisplayMetrics().density);
+                int colW=Math.max(120,(screenDp-52)/2);
+                int hA=0,hB=0;
+                for(Item it:media){
+                    float ar=Math.max(0.45f,Math.min(2.2f,aspectOf(it)));
+                    int h=(int)Math.max(colW*0.55f,Math.min(colW*1.9f,colW/ar));
+                    View tile=mediaTile(it,h);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(h));
+                    lp.bottomMargin=dp(8); tile.setLayoutParams(lp);
+                    if(hA<=hB){ colA.addView(tile); hA+=h+8; }
+                    else { colB.addView(tile); hB+=h+8; }
                 }
-                itemsBox.addView(rowL);
+                itemsBox.addView(cols);
+            }
+            if(!other.isEmpty()){
+                itemsBox.addView(text("Files",15,MainActivity.TEXT,true));
+                for(Item it:other) itemsBox.addView(listRow(it));
             }
         } else {
             for(Item it:list) itemsBox.addView(listRow(it));
@@ -409,28 +581,75 @@ public class Gallery {
         box.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp),dp(sizeDp)));
         return box;
     }
-    View gridCell(Item it){
-        LinearLayout cell=new LinearLayout(act); cell.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout thumb=new FrameLayout(act);
-        View tv=thumbView(it,110);
-        tv.setLayoutParams(new FrameLayout.LayoutParams(-1,dp(110)));
-        thumb.addView(tv);
-        TextView dots=text(" ⋮ ",18,0xFFFFFFFF,true);
-        dots.setBackground(Ui.solid(act,0xAA2E3A2F,999)); dots.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams dlp=new FrameLayout.LayoutParams(dp(36),dp(36));
-        dlp.gravity=Gravity.TOP|Gravity.END; dlp.topMargin=dp(6); dlp.rightMargin=dp(6);
-        thumb.addView(dots,dlp);
+    View folderCard(Item it){
+        LinearLayout card=act.card(); card.setPadding(dp(14),dp(14),dp(10),dp(12));
+        LinearLayout row=new LinearLayout(act); row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(act.iconTile(Ui.IconView.FOLDER,Ui.accentTextAt(Math.abs(it.name().hashCode())),
+            Ui.tintAt(Math.abs(it.name().hashCode())),42,22,13));
+        TextView dots=text(" ⋮ ",18,MainActivity.TEXT,true);
+        dots.setPadding(dp(6),dp(4),dp(2),dp(4));
         dots.setOnClickListener(v->itemSheet(it));
-        cell.addView(thumb);
-        TextView name=text(it.name(),13,MainActivity.TEXT,true);
+        row.addView(new Space(act),new LinearLayout.LayoutParams(0,1,1f));
+        row.addView(dots); card.addView(row);
+        TextView name=text(it.name(),14,MainActivity.TEXT,true);
         name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setPadding(0,dp(6),0,0); cell.addView(name);
-        TextView m=text(meta(it)+(mode.equals("unified")||mode.equals("backup")
-            ?" · "+it.account.provider:""),11,MainActivity.MUTED,false);
-        m.setSingleLine(true); m.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        cell.addView(m);
-        cell.setOnClickListener(v->openItem(it));
-        return cell;
+        name.setPadding(0,dp(10),0,0); card.addView(name);
+        card.addView(text(meta(it),12,MainActivity.MUTED,false));
+        card.setOnClickListener(v->openItem(it));
+        return card;
+    }
+    String durationLabel(Item it){
+        if(it.entry.durationMs<=0) return MainActivity.fmtBytes(it.entry.size);
+        long sec=it.entry.durationMs/1000;
+        return String.format(Locale.US,"%d:%02d",sec/60,sec%60);
+    }
+    View mediaTile(Item it,int heightDp){
+        FrameLayout tile=new FrameLayout(act);
+        tile.setBackground(Ui.solid(act,Ui.tintAt(Math.abs(it.name().hashCode())),18));
+        tile.setClipToOutline(true);
+        tile.setOutlineProvider(new android.view.ViewOutlineProvider(){
+            public void getOutline(View v,android.graphics.Outline o){
+                o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(18)); }});
+        Ui.IconView icon=new Ui.IconView(act,iconKind(it.entry),
+            Ui.accentTextAt(Math.abs(it.name().hashCode())));
+        FrameLayout.LayoutParams ilp=new FrameLayout.LayoutParams(dp(34),dp(34));
+        ilp.gravity=Gravity.CENTER; tile.addView(icon,ilp);
+        ImageView iv=new ImageView(act); iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        tile.addView(iv,new FrameLayout.LayoutParams(-1,-1));
+        loadThumb(it,iv,480);
+        boolean video=isVideo(it.name().toLowerCase(Locale.US));
+        if(video){
+            TextView badge=text("▶ "+durationLabel(it),11,0xFFFFFFFF,true);
+            badge.setBackground(Ui.solid(act,0xAA2E3A2F,999));
+            badge.setPadding(dp(8),dp(3),dp(8),dp(3));
+            FrameLayout.LayoutParams blp=new FrameLayout.LayoutParams(-2,-2);
+            blp.gravity=Gravity.BOTTOM|Gravity.START;
+            blp.leftMargin=dp(8); blp.bottomMargin=dp(34);
+            tile.addView(badge,blp);
+        }
+        // bottom overlay: name + meta over scrim
+        LinearLayout ov=new LinearLayout(act); ov.setOrientation(LinearLayout.VERTICAL);
+        ov.setBackgroundColor(0x55000000); ov.setPadding(dp(10),dp(5),dp(10),dp(7));
+        TextView name=text(it.name(),12,0xFFFFFFFF,true);
+        name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        ov.addView(name);
+        String m=MainActivity.fmtBytes(it.entry.size)
+            +(it.entry.width>0?" · "+it.entry.width+"×"+it.entry.height:"")
+            +(mode.equals("unified")||mode.equals("backup")?" · "+it.account.provider:"");
+        TextView mv=text(m,10,0xFFD9C9B2,false); mv.setSingleLine(true);
+        mv.setEllipsize(android.text.TextUtils.TruncateAt.END); ov.addView(mv);
+        FrameLayout.LayoutParams olp=new FrameLayout.LayoutParams(-1,-2);
+        olp.gravity=Gravity.BOTTOM; tile.addView(ov,olp);
+        TextView dots=text(" ⋮ ",17,0xFFFFFFFF,true);
+        dots.setBackground(Ui.solid(act,0xAA2E3A2F,999)); dots.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams dlp=new FrameLayout.LayoutParams(dp(34),dp(34));
+        dlp.gravity=Gravity.TOP|Gravity.END; dlp.topMargin=dp(7); dlp.rightMargin=dp(7);
+        tile.addView(dots,dlp);
+        dots.setOnClickListener(v->itemSheet(it));
+        tile.setOnClickListener(v->openItem(it));
+        tile.setContentDescription(it.name()+", "+meta(it));
+        return tile;
     }
     View listRow(Item it){
         LinearLayout card=act.card();
@@ -514,6 +733,10 @@ public class Gallery {
             }catch(Exception ignored){}
             if(bmp!=null){
                 memCache.put(key,bmp);
+                String prov=it.account.provider;
+                if(it.entry.width<=0&&bmp.getHeight()>0
+                        &&!prov.equals("Dropbox")&&!prov.equals("Box"))
+                    saveAspect(itemKey(it),(float)bmp.getWidth()/bmp.getHeight());
                 final Bitmap fb=bmp;
                 act.runOnUiThread(()->{ if(key.equals(iv.getTag())) iv.setImageBitmap(fb); });
             }
@@ -577,7 +800,7 @@ public class Gallery {
                 exec.execute(()->{
                     Remote r=null;
                     try{ r=SyncEngine.remoteFor(it.account,store); r.connect();
-                        r.rename(it.entry.path,nn);
+                        r.rename(it.entry.path,nn); invalidateListings(it.account.id);
                         act.runOnUiThread(()->{ act.toast("Renamed"); refreshCurrent(); });
                     }catch(Exception e){
                         act.runOnUiThread(()->act.infoDialog("Rename failed",plain(e)));
@@ -589,7 +812,7 @@ public class Gallery {
         exec.execute(()->{
             Remote r=null;
             try{ r=SyncEngine.remoteFor(it.account,store); r.connect();
-                r.delete(it.entry.path,it.entry.dir);
+                r.delete(it.entry.path,it.entry.dir); invalidateListings(it.account.id);
                 if(mode.equals("backup")) removeFromManifest(it);
                 act.runOnUiThread(()->{ act.toast("Deleted"); refreshCurrent(); });
             }catch(Exception e){
@@ -600,14 +823,18 @@ public class Gallery {
     void detailsDialog(Item it){
         LinearLayout body=new LinearLayout(act); body.setOrientation(LinearLayout.VERTICAL);
         Remote.Entry e=it.entry;
+        // instant: everything already known, size first-class
         act.addRow(body,"Name",it.name());
+        if(!e.dir) act.addRow(body,"Size",MainActivity.fmtBytes(e.size)+" ("+e.size+" bytes)");
+        if(e.dir) act.addRow(body,"Items",e.childCount>=0?String.valueOf(e.childCount):"Counting…");
+        if(e.width>0&&e.height>0) act.addRow(body,"Dimensions",e.width+" × "+e.height
+            +" · "+(e.width>e.height?"Landscape":e.width<e.height?"Portrait":"Square"));
+        if(e.durationMs>0) act.addRow(body,"Duration",durationLabel(it));
+        act.addRow(body,"Type",e.dir?"Folder":(e.mime.isEmpty()?mimeOf(it.name()):e.mime));
         act.addRow(body,"Provider",it.account.provider);
         act.addRow(body,"Account",MainActivity.maskEmail(it.account.label()));
         act.addRow(body,"Path",e.path);
         if(it.rel!=null) act.addRow(body,"Backup path",it.rel);
-        act.addRow(body,"Type",e.dir?"Folder":(e.mime.isEmpty()?mimeOf(it.name()):e.mime));
-        if(!e.dir) act.addRow(body,"Size",MainActivity.fmtBytes(e.size)+" ("+e.size+" bytes)");
-        if(e.dir&&e.childCount>=0) act.addRow(body,"Items",String.valueOf(e.childCount));
         if(e.mtime>0) act.addRow(body,"Modified",
             new SimpleDateFormat("dd MMM yyyy, hh:mm a",Locale.US).format(new Date(e.mtime)));
         if(e.created>0) act.addRow(body,"Created",
@@ -617,10 +844,51 @@ public class Gallery {
         if(!e.hash.isEmpty()) act.addRow(body,"Hash",e.hash);
         if(e.starred) act.addRow(body,"Starred","Yes");
         if(e.shared) act.addRow(body,"Shared","Yes");
-        act.addRow(body,"Streaming",it.account.provider.equals("MEGA")?"Not supported":"Range / cache");
+        TextView loadingMore=text("Loading storage & more…",13,Ui.TERRA_TEXT,true);
+        loadingMore.setPadding(0,dp(12),0,0); body.addView(loadingMore);
         ScrollView sv=new ScrollView(act); sv.addView(body);
         act.themedDialog("Details",sv,new String[]{"Close"},
             new boolean[]{false},new Runnable[]{null}).show();
+        // async: provider details + storage quota + folder totals append
+        exec.execute(()->{
+            Remote r=null;
+            try{
+                r=SyncEngine.remoteFor(it.account,store); r.connect();
+                Map<String,String> extra=new LinkedHashMap<>();
+                try{ Map<String,String> d=r.details(e);
+                    if(d!=null) for(Map.Entry<String,String> en:d.entrySet())
+                        if(!en.getKey().equals("File ID")&&!en.getKey().equals("Type")
+                            &&!en.getKey().equals("Owner")&&!en.getKey().equals("Hash")
+                            &&!en.getKey().equals("Created")&&!en.getKey().equals("Starred")
+                            &&!en.getKey().equals("Shared")) extra.put(en.getKey(),en.getValue());
+                }catch(Exception ignored){}
+                if(e.dir){
+                    try{ long bytes=0; int count=0;
+                        for(Remote.Entry x:r.listRecursive(e.path)){
+                            count++; if(!x.dir) bytes+=Math.max(0,x.size); }
+                        extra.put("Folder size",MainActivity.fmtBytes(bytes));
+                        extra.put("Total items inside",String.valueOf(count));
+                    }catch(Exception ignored){}
+                }
+                try{ long[] q=r.quota();
+                    if(q!=null&&q[0]>=0){
+                        extra.put("Account storage used",MainActivity.fmtBytes(q[0])
+                            +(q[1]>0?" of "+MainActivity.fmtBytes(q[1]):""));
+                        if(q[1]>0) extra.put("Account storage free",
+                            MainActivity.fmtBytes(Math.max(0,q[1]-q[0])));
+                    }
+                }catch(Exception ignored){}
+                act.runOnUiThread(()->{
+                    body.removeView(loadingMore);
+                    if(extra.isEmpty()) act.addRow(body,"Storage","Provider does not report it");
+                    for(Map.Entry<String,String> en:extra.entrySet())
+                        act.addRow(body,en.getKey(),en.getValue());
+                });
+            }catch(Exception ex){
+                act.runOnUiThread(()->{ body.removeView(loadingMore);
+                    act.addRow(body,"Storage","Could not load: "+plain(ex)); });
+            } finally { if(r!=null)r.close(); }
+        });
     }
     static String mimeOf(String name){
         String ext=name.contains(".")?name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.US):"";
@@ -937,44 +1205,113 @@ public class Gallery {
             });
         }
     }
-    /** MediaPlayer random access over provider range reads + disk chunk cache.
-        Prefetches the next 1 MiB chunk while playing. */
+    /** MediaPlayer random access: parallel 2 MiB range chunks, priority
+        playhead chunk, forward prefetch window, stale-chunk cancellation,
+        disk+memory cache reuse, header+tail (moov) fetched first.
+        Prefetch depth adapts to measured throughput. */
     class RangeDataSource extends MediaDataSource {
         final Item it; final Remote remote; final long size;
-        static final int CHUNK=1024*1024;
-        RangeDataSource(Item it,Remote r){ this.it=it; remote=r; size=Math.max(0,it.entry.size); }
+        static final int CHUNK=2*1024*1024;
+        final Map<Long,Future<byte[]>> inFlight=new ConcurrentHashMap<>();
+        final Map<Long,byte[]> mem=new ConcurrentHashMap<>();
+        volatile double bytesPerSec=0;
+        volatile long playheadChunk=-1;
+        final boolean parallelSafe;
+        RangeDataSource(Item it,Remote r){
+            this.it=it; remote=r; size=Math.max(0,it.entry.size);
+            String p=it.account.provider;
+            parallelSafe=!(p.startsWith("FTP")||p.startsWith("SFTP")||p.contains("SMB"));
+            // fast start: header (ftyp/moov) + tail (moov-at-end) + first data
+            long last=size>0?(size-1)/CHUNK:0;
+            schedule(0); if(last>0) schedule(last);
+            schedule(1); schedule(2);
+        }
         public long getSize(){ return size; }
+        int depth(){
+            double mbps=bytesPerSec/1048576.0;
+            if(mbps<=0) return 4;          // 8 MiB forward buffer
+            if(mbps>6) return 8;           // fast link: 16 MiB ahead
+            if(mbps>2) return 6;
+            return 4;                      // slow: keep 4 parallel, no waste
+        }
+        void schedule(long idx){
+            if(idx<0||idx*CHUNK>=size||mem.containsKey(idx)||inFlight.containsKey(idx)) return;
+            Future<byte[]> f=streamExec.submit(()->fetch(idx));
+            inFlight.put(idx,f);
+        }
+        void prefetchWindow(long from){
+            playheadChunk=from;
+            int d=depth();
+            for(long i=from;i<=from+d;i++) schedule(i);
+            // cancel stale chunks far from playhead (seeked away)
+            for(Map.Entry<Long,Future<byte[]>> e:new ArrayList<>(inFlight.entrySet())){
+                long idx=e.getKey();
+                boolean tail=size>0&&idx==(size-1)/CHUNK;
+                if(!tail&&(idx<from-1||idx>from+d+2)){
+                    e.getValue().cancel(true); inFlight.remove(idx);
+                }
+            }
+            // bound memory cache: drop chunks well behind playhead
+            for(Long idx:new ArrayList<>(mem.keySet()))
+                if(idx<from-2) mem.remove(idx);
+        }
         public int readAt(long pos,byte[] buf,int off,int len) throws IOException {
             if(pos>=size) return -1;
+            long idx=pos/CHUNK;
+            prefetchWindow(idx);
             try{
-                byte[] chunk=chunk(pos/CHUNK);
+                byte[] chunk=chunk(idx);
                 int within=(int)(pos%CHUNK);
                 int n=Math.min(len,chunk.length-within);
                 if(n<=0) return -1;
                 System.arraycopy(chunk,within,buf,off,n);
-                // prefetch next chunk in background
-                final long next=pos/CHUNK+1;
-                if(next*CHUNK<size) exec.execute(()->{ try{chunk(next);}catch(Exception ignored){} });
                 return n;
             }catch(Exception e){ throw new IOException(e); }
         }
         byte[] chunk(long idx) throws Exception {
-            File f=cacheFile(itemKey(it)+"|chunk"+idx);
-            if(f.exists()&&f.length()>0)
-                return java.nio.file.Files.readAllBytes(f.toPath());
+            byte[] hit=mem.get(idx); if(hit!=null) return hit;
+            schedule(idx);
+            Future<byte[]> f=inFlight.get(idx);
+            byte[] data=f!=null?f.get():fetch(idx);
+            inFlight.remove(idx);
+            if(data!=null&&data.length>0) mem.put(idx,data);
+            return data==null?new byte[0]:data;
+        }
+        byte[] fetch(long idx) throws Exception {
+            File f=cacheFile(itemKey(it)+"|chunk2m"+idx);
+            if(f.exists()&&f.length()>0){
+                byte[] data=java.nio.file.Files.readAllBytes(f.toPath());
+                mem.put(idx,data); return data;
+            }
             long start=idx*CHUNK;
             long want=Math.min(CHUNK,size-start);
+            long t0=System.nanoTime();
             byte[] data;
-            synchronized(remote){
+            if(parallelSafe){
                 try(InputStream in=remote.downloadRange(it.entry.path,start,want)){
                     data=Http.readAll(in);
                 }
+            } else {
+                synchronized(remote){
+                    try(InputStream in=remote.downloadRange(it.entry.path,start,want)){
+                        data=Http.readAll(in);
+                    }
+                }
             }
-            if(data.length>0) try(FileOutputStream o=new FileOutputStream(f)){o.write(data);}
+            double secs=Math.max(0.001,(System.nanoTime()-t0)/1e9);
+            double bps=data.length/secs;
+            bytesPerSec=bytesPerSec<=0?bps:bytesPerSec*0.6+bps*0.4;
+            if(data.length>0){
+                mem.put(idx,data);
+                try(FileOutputStream o=new FileOutputStream(f)){o.write(data);}
                 catch(Exception ignored){}
+            }
             return data;
         }
-        public void close(){}
+        public void close(){
+            for(Future<byte[]> f:inFlight.values()) f.cancel(true);
+            inFlight.clear(); mem.clear();
+        }
     }
 
     // ---------------- backup pools ----------------

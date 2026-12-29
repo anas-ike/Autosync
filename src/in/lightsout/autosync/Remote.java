@@ -14,6 +14,7 @@ public interface Remote {
         // Gallery metadata (real provider fields only, never invented)
         public String id="", mime="", thumbUrl="", downloadUrl="", owner="", hash="";
         public long created=0; public boolean starred=false, shared=false;
+        public int width=0, height=0; public long durationMs=0;
         public String name(){ return Remote.name(path); }
         public Entry(String p,boolean d,long s,long m){ path=norm(p); dir=d; size=s; mtime=m; }
     }
