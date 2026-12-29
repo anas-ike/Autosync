@@ -52,6 +52,10 @@ public class MainActivity extends Activity {
     private final View[] pageRoot=new View[5];
     private final boolean[] pageDirty={true,true,true,true,true};
     private int tabIndex=0; private boolean subScreen=false;
+    // Device-back stack: each sub-screen pushes how to return to the
+    // previous screen. Tab roots clear it; Gallery folder levels are
+    // handled by Gallery.handleBack() before the tab fallback.
+    private final java.util.Deque<Runnable> backStack=new java.util.ArrayDeque<>();
     private float navProgress=0f;
     private View navIndicator; private FrameLayout navPill;
     private final Ui.IconView[] navIcons=new Ui.IconView[5];
@@ -106,7 +110,7 @@ public class MainActivity extends Activity {
         });
         pager=new Ui.Pager(this);
         pager.setListener(new Ui.Pager.Listener(){
-            public boolean canSwipe(){ return !subScreen&&tabIndex!=1; } // Gallery: nav tap only
+            public boolean canSwipe(){ return !subScreen; } // Gallery too: folder grid is vertical, viewer is its own window
             public void onDragStart(int neighbor){
                 if(pageDirty[neighbor]) buildPage(neighbor);
             }
@@ -137,6 +141,11 @@ public class MainActivity extends Activity {
         buildNav(navWrap);
         root.addView(navWrap,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);
+        if(Build.VERSION.SDK_INT>=33){
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                this::handleBack);
+        }
         pager.setCurrent(0);
         for(int i=0;i<TABS.length;i++) buildPage(i);
         content=pageContent[0]; tab="Home"; tabIndex=0; updateNav(0);
@@ -498,10 +507,22 @@ public class MainActivity extends Activity {
         themedDialog(title,m,new String[]{"OK"},new boolean[]{true},new Runnable[]{null}).show();
     }
     void header(String title,String subtitle){
-        LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.HORIZONTAL);
+        h.setGravity(Gravity.CENTER_VERTICAL);
         h.setPadding(dp(2),dp(8),dp(2),dp(16));
-        if(subtitle!=null) h.addView(text(subtitle,13,MUTED,true));
-        TextView ht=text(title,24,TEXT,true); ht.setLetterSpacing(-0.02f); h.addView(ht);
+        if(subScreen&&!backStack.isEmpty()){
+            Button back=button("\u2039",false); back.setMinWidth(dp(48));
+            back.setContentDescription("Back");
+            back.setOnClickListener(v->handleBack());
+            h.addView(back);
+        }
+        LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams wlp=new LinearLayout.LayoutParams(0,-2,1f);
+        if(subScreen&&!backStack.isEmpty()) wlp.leftMargin=dp(10);
+        who.setLayoutParams(wlp);
+        if(subtitle!=null) who.addView(text(subtitle,13,MUTED,true));
+        TextView ht=text(title,24,TEXT,true); ht.setLetterSpacing(-0.02f); who.addView(ht);
+        h.addView(who);
         content.addView(h);
     }
     /** Preview tab bar: floating deep-green bar radius 28, cream selected
@@ -617,6 +638,7 @@ public class MainActivity extends Activity {
     }
     /** Go to a tab: same tab rebuilds in place, another tab slides to it. */
     void show(String t){
+        backStack.clear();
         int index=tabIndexOf(t);
         if(index==tabIndex&&!pager.isAnimating()){
             subScreen=false; tab=t;
@@ -630,8 +652,17 @@ public class MainActivity extends Activity {
         if(pageDirty[index]) buildPage(index);
         pager.goTo(index);
     }
-    /** Sub-screens (forms) live inside their tab page; swipe is paused. */
-    void enterSub(String t){
+    /** Sub-screens (forms) live inside their tab page; swipe is paused.
+        Device back returns to the previous screen: by default the tab
+        root, or the explicit back action (e.g. account form -> picker). */
+    void enterSub(String t){ enterSub(t,null); }
+    void enterSub(String t,Runnable backAction){
+        backStack.push(backAction!=null?backAction:()->show(t));
+        enterSubAgain(t);
+    }
+    /** Rebuild the same sub-screen (e.g. after a system folder picker)
+        without pushing another back entry. */
+    void enterSubAgain(String t){
         int index=tabIndexOf(t);
         tab=t; tabIndex=index; subScreen=true;
         pager.setCurrent(index);
@@ -641,6 +672,17 @@ public class MainActivity extends Activity {
             ((ScrollView)pageRoot[index]).scrollTo(0,0);
         updateNav(index);
     }
+    /** Device back, every screen: sub-screen -> previous screen;
+        Gallery folder -> parent -> accounts; other tab -> Home;
+        Home -> exit. Dialogs/sheets/viewer dismiss themselves first
+        (separate windows), releasing the player on dismiss. */
+    void handleBack(){
+        if(!backStack.isEmpty()){ backStack.pop().run(); return; }
+        if(tabIndex==1&&gallery!=null&&gallery.handleBack()) return;
+        if(tabIndex!=0){ show("Home"); return; }
+        finish();
+    }
+    public void onBackPressed(){ handleBack(); }
     static String fmtBytes(long b){
         if(b<0) return "—";
         String[] u={"B","KB","MB","GB","TB"}; double v=b; int i=0;
@@ -3373,8 +3415,9 @@ public class MainActivity extends Activity {
             } finally { if(r!=null) r.close(); }
         }).start();
     }
-    void providerPicker(){
-        enterSub("More");
+    void providerPicker(){ providerPicker(TABS[tabIndex]); }
+    void providerPicker(String origin){
+        enterSub("More",()->show(origin));
         header("Add account","Choose storage service");
         LinearLayout c=card(); c.setPadding(dp(18),dp(6),dp(18),dp(6));
         int i=0;
@@ -3395,14 +3438,18 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(18),dp(18)));
             r.setContentDescription("Add "+p+" account");
             Ui.pressable(r);
-            r.setOnClickListener(v->accountForm(p,null));
+            r.setOnClickListener(v->accountForm(p,null,origin));
             c.addView(r); i++;
         }
         content.addView(c);
     }
 
     void accountForm(String provider,Models.Account existing){
-        enterSub("More");
+        accountForm(provider,existing,null);
+    }
+    void accountForm(String provider,Models.Account existing,String pickerOrigin){
+        if(pickerOrigin!=null) enterSub("More",()->providerPicker(pickerOrigin));
+        else enterSub("More");
         draftAccount=existing==null?new Models.Account():existing;
         draftAccount.provider=provider;
         if(provider.equals("Google Drive")){ driveAccountForm(existing); return; }

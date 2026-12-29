@@ -42,6 +42,8 @@ public class Gallery {
     // pool setup draft
     String draftPoolUri="", draftPoolName="", draftPoolLocal="";
     Models.Pool restorePool; JSONObject restoreManifest;
+    final java.util.Set<String> poolBusy=java.util.Collections.synchronizedSet(new HashSet<>());
+    boolean poolSetupActive=false, backupFromFolders=false;
 
     static class Item {
         Models.Account account; Remote.Entry entry; String rel; // backup rel path
@@ -85,6 +87,25 @@ public class Gallery {
         accountsScreen();
     }
     void rebuild(){ act.buildPage(1); }
+    /** Device back inside Gallery. Returns false at accounts root so
+        MainActivity falls back to Home. Folder levels render from the
+        listing cache instantly (loadBrowse), no spinner on return. */
+    boolean handleBack(){
+        if(mode.equals("browse")&&browseAccount!=null){
+            if(browsePath.equals("/")){ mode="accounts"; rebuild(); }
+            else { browsePath=Remote.parent(browsePath); loadBrowse(); }
+            return true;
+        }
+        if(mode.equals("unified")){ mode="accounts"; rebuild(); return true; }
+        if(mode.equals("backup")&&activeManifest!=null){
+            if(backupPath.equals("/")){ mode="accounts";
+                if(backupFromFolders){ backupFromFolders=false; act.show("Folders"); }
+                else rebuild(); }
+            else { backupPath=Remote.parent(backupPath); rebuild(); }
+            return true;
+        }
+        return false;
+    }
 
     Set<String> selectedIds(){
         Set<String> s=new HashSet<>();
@@ -209,17 +230,22 @@ public class Gallery {
         LinearLayout actions=new LinearLayout(act); actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(0,dp(10),0,0);
         Button open=act.terraButton("Preview backup");
-        open.setOnClickListener(v->{ if(manage) act.show("Gallery");
+        open.setOnClickListener(v->{ backupFromFolders=manage;
+            if(manage) act.show("Gallery");
             openBackup(p,null,deleted); });
         actions.addView(open,new LinearLayout.LayoutParams(0,-2,1f));
         if(manage){
-            Button sync=act.button("Back up now",false);
+            boolean busy=poolBusy.contains(p.id);
+            Button sync=act.button(busy?"Backing up\u2026":"Back up now",false);
+            sync.setEnabled(!busy); sync.setAlpha(busy?0.55f:1f);
             sync.setOnClickListener(v->syncPool(p));
             LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(0,-2,1f);
             slp.leftMargin=dp(8); actions.addView(sync,slp);
         }
         card.addView(actions);
-        Button dl=act.button("Download all backup",false);
+        boolean dlBusy=poolBusy.contains(p.id+":restore");
+        Button dl=act.button(dlBusy?"Downloading\u2026":"Download all backup",false);
+        dl.setEnabled(!dlBusy); dl.setAlpha(dlBusy?0.55f:1f);
         LinearLayout.LayoutParams dlp2=new LinearLayout.LayoutParams(-1,-2);
         dlp2.topMargin=dp(8); dl.setLayoutParams(dlp2);
         dl.setOnClickListener(v->restoreAll(p,null));
@@ -1353,7 +1379,9 @@ public class Gallery {
         return out;
     }
     void poolSetup(){
-        act.enterSub("Folders");
+        if(poolSetupActive) act.enterSubAgain("Folders");
+        else { poolSetupActive=true;
+            act.enterSub("Folders",()->{ poolSetupActive=false; act.show("Folders"); }); }
         LinearLayout c=act.content; content=c;
         act.header("Create backup pool","One folder → many accounts");
         EditText name=act.input("Backup name (e.g. Camera backup)",draftPoolName,false);
@@ -1364,7 +1392,7 @@ public class Gallery {
         if(provs.isEmpty()){
             c.addView(text("Add a cloud account first (More).",14,MainActivity.MUTED,false));
             Button back=act.button("Cancel",false);
-            back.setOnClickListener(v->act.show("Folders"));
+            back.setOnClickListener(v->{ poolSetupActive=false; act.show("Folders"); });
             c.addView(back);
             return;
         }
@@ -1417,14 +1445,15 @@ public class Gallery {
             for(int i=0;i<shown.size();i++) if(checks.get(i).isChecked())
                 p.accountIds.add(shown.get(i).id);
             if(p.accountIds.isEmpty()){ act.toast("Select at least one account"); return; }
+            create.setEnabled(false); create.setText("Creating pool\u2026");
             store.upsertPool(p);
             draftPoolUri=""; draftPoolName=""; draftPoolLocal="";
-            mode="accounts"; act.show("Folders");
+            poolSetupActive=false; mode="accounts"; act.show("Folders");
             syncPool(p);
         });
         c.addView(create);
         Button cancel=act.button("Cancel",false);
-        cancel.setOnClickListener(v->{ mode="accounts"; act.show("Folders"); });
+        cancel.setOnClickListener(v->{ poolSetupActive=false; mode="accounts"; act.show("Folders"); });
         c.addView(cancel);
     }
     void poolSheet(Models.Pool p,boolean deleted,boolean manage){
@@ -1449,7 +1478,7 @@ public class Gallery {
             b.setOnClickListener(v->{
                 if(holder[0]!=null)holder[0].dismiss();
                 switch(k){
-                    case "preview": if(manage) act.show("Gallery"); openBackup(p,null,deleted); break;
+                    case "preview": backupFromFolders=manage; if(manage) act.show("Gallery"); openBackup(p,null,deleted); break;
                     case "sync": syncPool(p); break;
                     case "restore": restoreAll(p,null); break;
                     case "reconnect": {
@@ -1539,6 +1568,8 @@ public class Gallery {
                 "This backup was reconnected from cloud. Create a pool with a device folder to back up again — Preview and Download all already work.");
             return;
         }
+        if(!poolBusy.add(p.id)){ act.toast("Backup already running"); return; }
+        refreshPools();
         ProgressDialog pd=new ProgressDialog("Backing up "+p.name); pd.show();
         exec.execute(()->{
             try{
@@ -1627,14 +1658,14 @@ public class Gallery {
                 writeManifest(p,manifest);
                 p.lastBackup=System.currentTimeMillis(); store.upsertPool(p);
                 final int up=uploaded,sk=skipped; final List<String> errs=errors;
-                act.runOnUiThread(()->{ pd.dismiss();
+                act.runOnUiThread(()->{ pd.dismiss(); poolBusy.remove(p.id);
                     act.infoDialog("Backup complete",
                         up+" file(s) uploaded, "+sk+" skipped."
                         +(errs.isEmpty()?"":"\n\n"+String.join("\n",errs.subList(0,Math.min(5,errs.size())))));
                     refreshPools();
                 });
             }catch(Exception e){
-                act.runOnUiThread(()->{ pd.dismiss();
+                act.runOnUiThread(()->{ pd.dismiss(); poolBusy.remove(p.id); refreshPools();
                     act.infoDialog("Backup failed",plain(e)); });
             }
         });
@@ -1717,7 +1748,9 @@ public class Gallery {
             Item it=new Item(a,e); it.rel=rel; folderItems.add(it);
         }
         folderItems.addAll(items); items=folderItems;
-        Button dl=act.terraButton("Download all backup");
+        boolean dlBusy=poolBusy.contains(activePool.id+":restore");
+        Button dl=act.terraButton(dlBusy?"Downloading backup\u2026":"Download all backup");
+        dl.setEnabled(!dlBusy); dl.setAlpha(dlBusy?0.55f:1f);
         dl.setOnClickListener(v->restoreAll(activePool,activeManifest));
         content.addView(dl);
         if(poolDeleted){
@@ -1783,6 +1816,7 @@ public class Gallery {
         });
     }
     void restoreAll(Models.Pool p,JSONObject manifest){
+        if(poolBusy.contains(p.id+":restore")){ act.toast("Download already running"); return; }
         restorePool=p; restoreManifest=manifest;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -1793,6 +1827,7 @@ public class Gallery {
     }
     void doRestore(Uri treeUri){
         final Models.Pool p=restorePool;
+        poolBusy.add(p.id+":restore"); refreshPools();
         ProgressDialog pd=new ProgressDialog("Downloading backup"); pd.show();
         exec.execute(()->{
             try{
@@ -1827,11 +1862,11 @@ public class Gallery {
                     }
                 } finally { for(Remote r:remotes.values()) r.close(); }
                 final int dl=downloaded,sk=skipped;
-                act.runOnUiThread(()->{ pd.dismiss();
+                act.runOnUiThread(()->{ pd.dismiss(); poolBusy.remove(p.id+":restore"); refreshPools();
                     act.infoDialog("Restore complete",
                         dl+" file(s) downloaded, "+sk+" skipped (already there / account missing)."); });
             }catch(Exception e){
-                act.runOnUiThread(()->{ pd.dismiss();
+                act.runOnUiThread(()->{ pd.dismiss(); poolBusy.remove(p.id+":restore"); refreshPools();
                     act.infoDialog("Restore failed",plain(e)); });
             }
         });
