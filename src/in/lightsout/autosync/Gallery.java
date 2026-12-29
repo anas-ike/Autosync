@@ -1189,7 +1189,9 @@ public class Gallery {
         void startStream(Item it,boolean video){
             exec.execute(()->{
                 try{
-                    Remote r=SyncEngine.remoteFor(it.account,store); r.connect();
+                    Remote r=SyncEngine.remoteFor(it.account,store);
+                    if(r instanceof CloudRemote) ((CloudRemote)r).connectForStreaming();
+                    else r.connect();
                     act.runOnUiThread(()->{
                         if(list.get(index)!=it){ r.close(); return; }
                         playerRemote=r;
@@ -1225,13 +1227,13 @@ public class Gallery {
             });
         }
     }
-    /** MediaPlayer random access: parallel 2 MiB range chunks, priority
+    /** MediaPlayer random access: parallel 512 KiB range chunks, priority
         playhead chunk, forward prefetch window, stale-chunk cancellation,
-        disk+memory cache reuse, header+tail (moov) fetched first.
+        disk+memory cache reuse, file head fetched first.
         Prefetch depth adapts to measured throughput. */
     class RangeDataSource extends MediaDataSource {
         final Item it; final Remote remote; final long size;
-        static final int CHUNK=2*1024*1024;
+        static final int CHUNK=512*1024;
         final Map<Long,Future<byte[]>> inFlight=new ConcurrentHashMap<>();
         final Map<Long,byte[]> mem=new ConcurrentHashMap<>();
         volatile double bytesPerSec=0;
@@ -1241,20 +1243,20 @@ public class Gallery {
             this.it=it; remote=r; size=Math.max(0,it.entry.size);
             String p=it.account.provider;
             parallelSafe=!(p.startsWith("FTP")||p.startsWith("SFTP")||p.contains("SMB"));
-            // fast start: header (ftyp/moov) + tail (moov-at-end) + first data
-            long last=size>0?(size-1)/CHUNK:0;
-            schedule(0); if(last>0) schedule(last);
-            schedule(1); schedule(2);
+            // Prioritize the beginning of the media file; no speculative
+            // tail download (moov-at-end is fetched on demand by readAt).
+            schedule(0);
+            if(size>CHUNK) schedule(1);
         }
         public long getSize(){ return size; }
         int depth(){
             double mbps=bytesPerSec/1048576.0;
-            if(mbps<=0) return 4;          // 8 MiB forward buffer
-            if(mbps>6) return 8;           // fast link: 16 MiB ahead
-            if(mbps>2) return 6;
-            return 4;                      // slow: keep 4 parallel, no waste
+            if(mbps<=0) return 16;         // 8 MiB forward buffer (512 KiB chunks)
+            if(mbps>6) return 32;          // fast link: 16 MiB ahead
+            if(mbps>2) return 24;
+            return 16;                     // slow: 8 MiB, no waste
         }
-        void schedule(long idx){
+        synchronized void schedule(long idx){
             if(idx<0||idx*CHUNK>=size||mem.containsKey(idx)||inFlight.containsKey(idx)) return;
             Future<byte[]> f=streamExec.submit(()->fetch(idx));
             inFlight.put(idx,f);
@@ -1273,7 +1275,7 @@ public class Gallery {
             }
             // bound memory cache: drop chunks well behind playhead
             for(Long idx:new ArrayList<>(mem.keySet()))
-                if(idx<from-2) mem.remove(idx);
+                if(idx<from-8) mem.remove(idx);
         }
         public int readAt(long pos,byte[] buf,int off,int len) throws IOException {
             if(pos>=size) return -1;
@@ -1297,8 +1299,13 @@ public class Gallery {
             if(data!=null&&data.length>0) mem.put(idx,data);
             return data==null?new byte[0]:data;
         }
+        InputStream range(long start,long length) throws Exception {
+            if(remote instanceof CloudRemote)
+                return ((CloudRemote)remote).downloadRange(it.entry,start,length);
+            return remote.downloadRange(it.entry.path,start,length);
+        }
         byte[] fetch(long idx) throws Exception {
-            File f=cacheFile(itemKey(it)+"|chunk2m"+idx);
+            File f=cacheFile(itemKey(it)+"|chunk512k"+idx);
             if(f.exists()&&f.length()>0){
                 byte[] data=java.nio.file.Files.readAllBytes(f.toPath());
                 mem.put(idx,data); return data;
@@ -1308,12 +1315,12 @@ public class Gallery {
             long t0=System.nanoTime();
             byte[] data;
             if(parallelSafe){
-                try(InputStream in=remote.downloadRange(it.entry.path,start,want)){
+                try(InputStream in=range(start,want)){
                     data=Http.readAll(in);
                 }
             } else {
                 synchronized(remote){
-                    try(InputStream in=remote.downloadRange(it.entry.path,start,want)){
+                    try(InputStream in=range(start,want)){
                         data=Http.readAll(in);
                     }
                 }

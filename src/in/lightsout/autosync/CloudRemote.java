@@ -33,11 +33,16 @@ public class CloudRemote implements Remote {
     }
     public CloudRemote(Models.Account a,Store store){ this.a=a; this.store=store; }
     public void connect() throws Exception {
+        connectForStreaming();
+        accountInfo();
+    }
+    /** Authenticate without the account-info API request; media streaming
+        does not need account labels, so this cuts playback startup latency. */
+    public void connectForStreaming() throws Exception {
         if(!a.googleAccount.isEmpty()){
             a.accessToken=GoogleAuth.fetchToken(store.ctx,a.googleAccount);
             a.tokenExpiry=System.currentTimeMillis()+50*60*1000L;
         } else OAuth.ensureFresh(a,store);
-        accountInfo();
     }
     private String tok(){ return a.accessToken; }
     private JSONObject call(String method,String url,JSONObject body) throws Exception {
@@ -713,18 +718,61 @@ public class CloudRemote implements Remote {
     // ---------- Gallery: range / thumbnail / rename ----------
     public boolean supportsRange(){ return true; }
     private InputStream streamRange(String url,long offset,long length,boolean auth) throws Exception {
+        if(offset<0||length==0||length<-1)
+            throw new IllegalArgumentException("Invalid byte range");
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         if(auth) c.setRequestProperty("Authorization","Bearer "+tok());
         if(offset>0||length>=0) c.setRequestProperty("Range","bytes="+offset+"-"
             +(length>=0?(offset+length-1):""));
-        c.setConnectTimeout(30000); c.setReadTimeout(300000); c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(12000); c.setReadTimeout(60000); c.setInstanceFollowRedirects(true);
         int code=c.getResponseCode();
-        if(code>=400) throw new Exception(a.provider+" stream failed: "+code);
-        InputStream in=c.getInputStream();
-        if(code==200&&offset>0){ // server ignored Range: skip locally
-            long sk=0; while(sk<offset){ long n=in.skip(offset-sk); if(n<=0){if(in.read()<0)break;n=1;} sk+=n; }
+        if(code>=400){ c.disconnect(); throw new Exception(a.provider+" stream failed: "+code); }
+        if(code!=200&&code!=206){ c.disconnect();
+            throw new Exception(a.provider+" returned invalid range status: "+code); }
+        if(code==200&&offset>0){ // server ignored Range: skip to the requested offset
+            InputStream raw=c.getInputStream();
+            long skipped=0;
+            while(skipped<offset){
+                long n=raw.skip(offset-skipped);
+                if(n<=0){
+                    if(raw.read()<0){ raw.close(); c.disconnect();
+                        throw new EOFException("Range offset beyond EOF"); }
+                    n=1;
+                }
+                skipped+=n;
+            }
+            return bounded(raw,length,c);
         }
-        return in;
+        if(code==206){
+            String contentRange=c.getHeaderField("Content-Range");
+            if(contentRange==null||!contentRange.startsWith("bytes "+offset+"-")){
+                c.disconnect();
+                throw new IOException("Invalid Content-Range: "+contentRange);
+            }
+        }
+        return bounded(c.getInputStream(),length,c);
+    }
+    /** Cap reads at the requested length and always disconnect on close. */
+    private InputStream bounded(InputStream in,long length,HttpURLConnection c){
+        return new FilterInputStream(in){
+            long remaining=length;
+            public int read() throws IOException {
+                if(remaining==0) return -1;
+                int v=super.read();
+                if(v>=0&&remaining>0) remaining--;
+                return v;
+            }
+            public int read(byte[] buffer,int offset,int count) throws IOException {
+                if(remaining==0) return -1;
+                int n=super.read(buffer,offset,
+                    remaining<0?count:(int)Math.min(count,remaining));
+                if(n>0&&remaining>0) remaining-=n;
+                return n;
+            }
+            public void close() throws IOException {
+                try{ super.close(); } finally { c.disconnect(); }
+            }
+        };
     }
     private final java.util.Map<String,Object[]> linkCache=new java.util.concurrent.ConcurrentHashMap<>();
     private String tempLink(String path) throws Exception {
@@ -753,6 +801,16 @@ public class CloudRemote implements Remote {
                 return o.optString("@microsoft.graph.downloadUrl"); }
         }
         return null;
+    }
+    /** Direct Drive file-ID range request: skips resolving the ID from the
+        path (folder lookups) when the gallery entry already carries it. */
+    public InputStream downloadRange(Entry entry,long offset,long length) throws Exception {
+        if(a.provider.equals("Google Drive")&&entry!=null
+                &&entry.id!=null&&!entry.id.isEmpty()){
+            return streamRange("https://www.googleapis.com/drive/v3/files/"
+                +Http.enc(entry.id)+"?alt=media",offset,length,true);
+        }
+        return downloadRange(entry==null?"/":entry.path,offset,length);
     }
     public InputStream downloadRange(String path,long offset,long length) throws Exception {
         switch(a.provider){
