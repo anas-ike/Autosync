@@ -78,7 +78,7 @@ public class Gallery {
     // ---------------- entry ----------------
     void screen(LinearLayout c){
         content=c; act.content=c;
-        act.appHead("Connected clouds","Gallery",store.accounts().size()+" accounts");
+        act.appHead("Gallery · Connected clouds",act.profileName(),store.accounts().size()+" accounts");
         if(mode.equals("browse")&&browseAccount!=null){ browseScreen(); return; }
         if(mode.equals("unified")){ unifiedScreen(); return; }
         if(mode.equals("backup")&&activeManifest!=null){ backupScreen(); return; }
@@ -150,32 +150,45 @@ public class Gallery {
             uni.setOnClickListener(v->{ mode="unified"; search=""; loadUnified(); });
             content.addView(uni);
         }
-        // Backups
-        act.sectionRow("Backups","Pool",()->poolSetup());
+        // Backups: Gallery is preview/restore only. Pool setup and
+        // management live in the Folders tab.
+        poolsSection(false);
+    }
+
+    void refreshPools(){
+        if(act.isFoldersTab()) act.buildPage(3); else rebuild();
+    }
+    /** Backup pools list. manage=true (Folders tab): create/back up/
+        delete/reconnect. manage=false (Gallery): preview + restore only. */
+    void poolsSection(boolean manage){
+        act.sectionRow(manage?"Backup pools":"Backups",
+            manage?"Pool":"Preview",manage?()->poolSetup():null);
         List<Models.Pool> pools=store.pools();
         if(pools.isEmpty())
-            content.addView(text("No backup pool yet. Pool = one device folder backed up across multiple accounts of the same provider — fill one, overflow to the next.",
+            content.addView(text(manage
+                ?"No backup pool yet. Pool = one device folder backed up across multiple accounts of the same provider — fill one, overflow to the next."
+                :"No backup pool yet. Create one in the Folders tab — preview and restore live here.",
                 14,MainActivity.MUTED,false));
-        for(Models.Pool p:pools) content.addView(poolCard(p,false));
-        Button create=act.button("+ Create backup pool",false);
-        LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-1,-2);
-        clp.topMargin=dp(12); create.setLayoutParams(clp);
-        create.setOnClickListener(v->poolSetup());
-        content.addView(create);
+        for(Models.Pool p:pools) content.addView(poolCard(p,false,manage));
+        if(manage){
+            Button create=act.button("+ Create backup pool",false);
+            LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-1,-2);
+            clp.topMargin=dp(12); create.setLayoutParams(clp);
+            create.setOnClickListener(v->poolSetup());
+            content.addView(create);
+        }
         Button discover=act.button("Find cloud backups (deleted sets too)",false);
         LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,-2);
         dlp.topMargin=dp(8); discover.setLayoutParams(dlp);
         discover.setOnClickListener(v->discoverBackups(true));
         content.addView(discover);
-        // discovered (cached) pools not in local list
         for(JSONObject m:discoveredManifests()){
             String pid=m.optString("poolId");
             boolean local=false; for(Models.Pool p:pools) if(p.id.equals(pid)) local=true;
-            if(!local) content.addView(discoveredCard(m));
+            if(!local) content.addView(poolCard(poolFromManifest(m),true,manage));
         }
     }
-
-    LinearLayout poolCard(Models.Pool p,boolean deleted){
+    LinearLayout poolCard(Models.Pool p,boolean deleted,boolean manage){
         LinearLayout card=act.card();
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.topMargin=dp(10); card.setLayoutParams(lp);
@@ -196,19 +209,22 @@ public class Gallery {
         LinearLayout actions=new LinearLayout(act); actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(0,dp(10),0,0);
         Button open=act.terraButton("Preview backup");
-        open.setOnClickListener(v->openBackup(p,null,deleted));
+        open.setOnClickListener(v->{ if(manage) act.show("Gallery");
+            openBackup(p,null,deleted); });
         actions.addView(open,new LinearLayout.LayoutParams(0,-2,1f));
-        Button sync=act.button("Back up now",false);
-        sync.setOnClickListener(v->syncPool(p));
-        LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(0,-2,1f);
-        slp.leftMargin=dp(8); actions.addView(sync,slp);
+        if(manage){
+            Button sync=act.button("Back up now",false);
+            sync.setOnClickListener(v->syncPool(p));
+            LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(0,-2,1f);
+            slp.leftMargin=dp(8); actions.addView(sync,slp);
+        }
         card.addView(actions);
         Button dl=act.button("Download all backup",false);
         LinearLayout.LayoutParams dlp2=new LinearLayout.LayoutParams(-1,-2);
         dlp2.topMargin=dp(8); dl.setLayoutParams(dlp2);
         dl.setOnClickListener(v->restoreAll(p,null));
         card.addView(dl);
-        card.setOnLongClickListener(v->{ poolSheet(p,deleted); return true; });
+        card.setOnLongClickListener(v->{ poolSheet(p,deleted,manage); return true; });
         return card;
     }
     View bar(float frac,int color){
@@ -225,11 +241,6 @@ public class Gallery {
         });
         track.addView(fill,new FrameLayout.LayoutParams(0,dp(7)));
         return track;
-    }
-    LinearLayout discoveredCard(JSONObject m){
-        Models.Pool p=poolFromManifest(m);
-        LinearLayout card=poolCard(p,true);
-        return card;
     }
     Models.Pool poolFromManifest(JSONObject m){
         Models.Pool p=new Models.Pool();
@@ -505,14 +516,23 @@ public class Gallery {
             }
             if(!folders.isEmpty()){
                 itemsBox.addView(text("Folders",15,MainActivity.TEXT,true));
-                HorizontalScrollView hsv=new HorizontalScrollView(act);
-                hsv.setHorizontalScrollBarEnabled(false);
-                LinearLayout fr=new LinearLayout(act); fr.setOrientation(LinearLayout.HORIZONTAL);
-                fr.setPadding(0,dp(8),0,dp(4));
-                for(Item it:folders){ View c=folderCard(it);
-                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(152),-2);
-                    lp.rightMargin=dp(10); fr.addView(c,lp); }
-                hsv.addView(fr); itemsBox.addView(hsv);
+                // Vertical 2-column grid — no horizontal slider, so a
+                // sideways drag can never fight the tab pager.
+                for(int i=0;i<folders.size();i+=2){
+                    LinearLayout fr=new LinearLayout(act);
+                    fr.setOrientation(LinearLayout.HORIZONTAL);
+                    fr.setPadding(0,i==0?dp(8):0,0,dp(8));
+                    View c1=folderCard(folders.get(i));
+                    fr.addView(c1,new LinearLayout.LayoutParams(0,-2,1f));
+                    if(i+1<folders.size()){
+                        View c2=folderCard(folders.get(i+1));
+                        LinearLayout.LayoutParams lp2=new LinearLayout.LayoutParams(0,-2,1f);
+                        lp2.leftMargin=dp(8); fr.addView(c2,lp2);
+                    } else {
+                        fr.addView(new Space(act),new LinearLayout.LayoutParams(0,1,1f));
+                    }
+                    itemsBox.addView(fr);
+                }
             }
             if(!media.isEmpty()){
                 if(!folders.isEmpty()) itemsBox.addView(text("Photos & videos",15,MainActivity.TEXT,true));
@@ -1326,7 +1346,7 @@ public class Gallery {
         return out;
     }
     void poolSetup(){
-        act.enterSub("Gallery");
+        act.enterSub("Folders");
         LinearLayout c=act.content; content=c;
         act.header("Create backup pool","One folder → many accounts");
         EditText name=act.input("Backup name (e.g. Camera backup)",draftPoolName,false);
@@ -1336,6 +1356,9 @@ public class Gallery {
         for(Models.Account a:store.accounts()) if(!a.provider.equals("MEGA")) provs.add(a.provider);
         if(provs.isEmpty()){
             c.addView(text("Add a cloud account first (More).",14,MainActivity.MUTED,false));
+            Button back=act.button("Cancel",false);
+            back.setOnClickListener(v->act.show("Folders"));
+            c.addView(back);
             return;
         }
         String[] provArr=provs.toArray(new String[0]);
@@ -1389,23 +1412,28 @@ public class Gallery {
             if(p.accountIds.isEmpty()){ act.toast("Select at least one account"); return; }
             store.upsertPool(p);
             draftPoolUri=""; draftPoolName=""; draftPoolLocal="";
-            mode="accounts"; act.show("Gallery");
+            mode="accounts"; act.show("Folders");
             syncPool(p);
         });
         c.addView(create);
         Button cancel=act.button("Cancel",false);
-        cancel.setOnClickListener(v->{ mode="accounts"; act.show("Gallery"); });
+        cancel.setOnClickListener(v->{ mode="accounts"; act.show("Folders"); });
         c.addView(cancel);
     }
-    void poolSheet(Models.Pool p,boolean deleted){
+    void poolSheet(Models.Pool p,boolean deleted,boolean manage){
         LinearLayout body=new LinearLayout(act); body.setOrientation(LinearLayout.VERTICAL);
         final Dialog[] holder=new Dialog[1];
-        String[][] opts={
+        // Gallery (manage=false): preview + restore only. Folders
+        // (manage=true): full pool management.
+        String[][] opts=manage?new String[][]{
             {"Preview backup","preview"},{"Back up now","sync"},
             {"Download all backup","restore"},
             deleted?new String[]{"Reconnect as backup","reconnect"}
                    :new String[]{"Delete backup set (cloud copy kept)","delset"},
-            {"Delete cloud backup","delcloud"}};
+            {"Delete cloud backup","delcloud"}}
+            :new String[][]{
+            {"Preview backup","preview"},
+            {"Download all backup","restore"}};
         for(String[] o:opts){
             Button b=act.button(o[0],false);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
@@ -1414,20 +1442,20 @@ public class Gallery {
             b.setOnClickListener(v->{
                 if(holder[0]!=null)holder[0].dismiss();
                 switch(k){
-                    case "preview": openBackup(p,null,deleted); break;
+                    case "preview": if(manage) act.show("Gallery"); openBackup(p,null,deleted); break;
                     case "sync": syncPool(p); break;
                     case "restore": restoreAll(p,null); break;
                     case "reconnect": {
                         Models.Pool np=poolFromManifest(findManifest(p.id));
                         store.upsertPool(np); act.toast("Reconnected — choose device folder in pool to back up again");
-                        rebuild(); break; }
+                        refreshPools(); break; }
                     case "delset":
                         act.holdConfirmDialog("Delete backup set?",
                             "The sync set is removed from this app. Cloud files and the backup manifest stay, so Preview and Download all keep working.",
                             "Hold to delete set",()->{
                                 List<Models.Pool> l=store.pools();
                                 l.removeIf(x->x.id.equals(p.id)); store.savePools(l);
-                                discoverBackups(false); rebuild();
+                                discoverBackups(false); refreshPools();
                             }); break;
                     case "delcloud":
                         act.holdConfirmDialog("Delete cloud backup?",
@@ -1596,7 +1624,7 @@ public class Gallery {
                     act.infoDialog("Backup complete",
                         up+" file(s) uploaded, "+sk+" skipped."
                         +(errs.isEmpty()?"":"\n\n"+String.join("\n",errs.subList(0,Math.min(5,errs.size())))));
-                    rebuild();
+                    refreshPools();
                 });
             }catch(Exception e){
                 act.runOnUiThread(()->{ pd.dismiss();
@@ -1629,7 +1657,7 @@ public class Gallery {
             JSONArray arr=new JSONArray(); for(JSONObject m:found.values())arr.put(m);
             store.put("discoveredPools",arr.toString());
             if(announce) act.runOnUiThread(()->{
-                act.toast(found.size()+" cloud backup(s) found"); rebuild(); });
+                act.toast(found.size()+" cloud backup(s) found"); refreshPools(); });
         });
     }
     void openBackup(Models.Pool p,JSONObject manifest,boolean deleted){
@@ -1686,14 +1714,9 @@ public class Gallery {
         dl.setOnClickListener(v->restoreAll(activePool,activeManifest));
         content.addView(dl);
         if(poolDeleted){
-            Button rec=act.button("Reconnect as backup",false);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            lp.topMargin=dp(8); rec.setLayoutParams(lp);
-            rec.setOnClickListener(v->{
-                store.upsertPool(poolFromManifest(activeManifest));
-                poolDeleted=false; act.toast("Reconnected"); rebuild();
-            });
-            content.addView(rec);
+            TextView note=text("Backup set deleted — cloud copy kept. Reconnect or manage this pool in the Folders tab.",
+                13,MainActivity.MUTED,false);
+            note.setPadding(0,dp(8),0,0); content.addView(note);
         }
         itemsBox=new LinearLayout(act); itemsBox.setOrientation(LinearLayout.VERTICAL);
         content.addView(itemsBox); renderItems();
@@ -1745,7 +1768,7 @@ public class Gallery {
                 List<Models.Pool> l=store.pools(); l.removeIf(x->x.id.equals(p.id));
                 store.savePools(l);
                 act.runOnUiThread(()->{ pd.dismiss(); mode="accounts";
-                    act.toast("Cloud backup deleted"); rebuild(); });
+                    act.toast("Cloud backup deleted"); refreshPools(); });
             }catch(Exception e){
                 act.runOnUiThread(()->{ pd.dismiss();
                     act.infoDialog("Delete failed",plain(e)); });

@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
         });
         pager=new Ui.Pager(this);
         pager.setListener(new Ui.Pager.Listener(){
-            public boolean canSwipe(){ return !subScreen; }
+            public boolean canSwipe(){ return !subScreen&&tabIndex!=1; } // Gallery: nav tap only
             public void onDragStart(int neighbor){
                 if(pageDirty[neighbor]) buildPage(neighbor);
             }
@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
         box.setBackground(selectorSurface(BG,34,true));
         box.setPadding(dp(20),dp(14),dp(20),dp(24));
         box.addView(text("Profile",24,TEXT,true));
-        box.addView(textF("Device profile shown on Home and More. Stored only on this device — separate from cloud accounts.",13.5f,MUTED,true));
+        box.addView(textF("Device profile shown on Home, Gallery and More. Name and photo are stored only on this device — separate from cloud accounts.",13.5f,MUTED,true));
         LinearLayout rowP=new LinearLayout(this); rowP.setOrientation(LinearLayout.HORIZONTAL);
         rowP.setGravity(Gravity.CENTER_VERTICAL); rowP.setPadding(0,dp(16),0,dp(6));
         rowP.addView(avatarView(64));
@@ -285,7 +285,7 @@ public class MainActivity extends Activity {
         });
         save.setOnClickListener(v->{
             store.put("profileName",nameIn.getText().toString().trim());
-            d.dismiss(); pageDirty[0]=true; show("More"); toast("Profile saved");
+            d.dismiss(); markProfileDirty(); show("More"); toast("Profile saved");
         });
         d.show();
     }
@@ -293,7 +293,10 @@ public class MainActivity extends Activity {
     void appHead(String hi,String name,String pill){
         LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.HORIZONTAL);
         h.setGravity(Gravity.CENTER_VERTICAL); h.setPadding(dp(2),dp(8),dp(2),dp(16));
-        h.addView(avatarView(44));
+        View av=avatarView(44);
+        av.setContentDescription("Device profile photo. Tap to edit name and photo.");
+        av.setOnClickListener(v->profileEditor());
+        h.addView(av);
         LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams wlp=new LinearLayout.LayoutParams(0,-2,1f);
         wlp.leftMargin=dp(12); who.setLayoutParams(wlp);
@@ -607,6 +610,8 @@ public class MainActivity extends Activity {
         content=pageContent[tabIndex];
         if(saved!=null&&subScreen) content=saved;
     }
+    boolean isFoldersTab(){ return tabIndex==3&&!subScreen; }
+    void markProfileDirty(){ pageDirty[0]=true; pageDirty[1]=true; pageDirty[4]=true; }
     void markOthersDirty(int index){
         for(int j=0;j<TABS.length;j++) if(j!=index) pageDirty[j]=true;
     }
@@ -1765,6 +1770,10 @@ public class MainActivity extends Activity {
                 maxPair>0?(float)bytes/maxPair:(pairs.get(i).enabled?0.08f:0f)));
         }
         content.addView(card);
+        // Backup pools are set up and managed here; Gallery only
+        // previews and restores them.
+        gallery.content=content;
+        gallery.poolsSection(true);
     }
 
     void pairForm(Models.Pair existing){
@@ -3031,7 +3040,7 @@ public class MainActivity extends Activity {
         About rows. Every control wired to real settings/accounts. */
     void moreScreen(){
         List<Models.Account> accounts=store.accounts();
-        appHead("Settings & account","More",null);
+        appHead("More · Settings & account",profileName(),null);
         // Profile
         LinearLayout profile=card(); profile.setOrientation(LinearLayout.HORIZONTAL);
         profile.setGravity(Gravity.CENTER_VERTICAL);
@@ -3641,9 +3650,35 @@ public class MainActivity extends Activity {
         if(gallery!=null&&gallery.handleActivityResult(request,uri)) return;
         if(request==REQ_PROFILE){
             new Thread(()->{
-                try(InputStream in=getContentResolver().openInputStream(uri)){
-                    Bitmap bmp=BitmapFactory.decodeStream(in);
+                try{
+                    BitmapFactory.Options bounds=new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds=true;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){
+                        BitmapFactory.decodeStream(in,null,bounds); }
+                    if(bounds.outWidth<=0) throw new Exception("not an image");
+                    int sample=1;
+                    while(bounds.outWidth/(sample*2)>=512
+                            &&bounds.outHeight/(sample*2)>=512) sample*=2;
+                    BitmapFactory.Options opts=new BitmapFactory.Options();
+                    opts.inSampleSize=sample;
+                    Bitmap bmp;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){
+                        bmp=BitmapFactory.decodeStream(in,null,opts); }
                     if(bmp==null) throw new Exception("not an image");
+                    // Honour EXIF orientation so portrait photos stay upright.
+                    try(InputStream in=getContentResolver().openInputStream(uri)){
+                        int ori=new android.media.ExifInterface(in).getAttributeInt(
+                            android.media.ExifInterface.TAG_ORIENTATION,
+                            android.media.ExifInterface.ORIENTATION_NORMAL);
+                        int deg=ori==android.media.ExifInterface.ORIENTATION_ROTATE_90?90
+                            :ori==android.media.ExifInterface.ORIENTATION_ROTATE_180?180
+                            :ori==android.media.ExifInterface.ORIENTATION_ROTATE_270?270:0;
+                        if(deg!=0){
+                            android.graphics.Matrix m=new android.graphics.Matrix();
+                            m.postRotate(deg);
+                            bmp=Bitmap.createBitmap(bmp,0,0,bmp.getWidth(),bmp.getHeight(),m,true);
+                        }
+                    }catch(Exception ignored){}
                     int side=Math.min(bmp.getWidth(),bmp.getHeight());
                     Bitmap sq=Bitmap.createBitmap(bmp,(bmp.getWidth()-side)/2,
                         (bmp.getHeight()-side)/2,side,side);
@@ -3652,7 +3687,7 @@ public class MainActivity extends Activity {
                             new java.io.FileOutputStream(profilePhotoFile())){
                         small.compress(Bitmap.CompressFormat.JPEG,88,out);
                     }
-                    runOnUiThread(()->{ profileBmpCache=null; pageDirty[0]=true;
+                    runOnUiThread(()->{ profileBmpCache=null; markProfileDirty();
                         show("More"); toast("Profile photo updated"); });
                 }catch(Exception e){
                     runOnUiThread(()->toast("Could not use that photo"));
