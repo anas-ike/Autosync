@@ -106,6 +106,35 @@ public class WebDavRemote implements Remote {
             Http.h("Authorization",Http.basic(a.username,a.password)),null,null);
         if(r.code>=400&&r.code!=404) throw new Exception("Delete "+path+" failed: "+r.code);
     }
+    public boolean supportsRange(){ return true; }
+    public InputStream downloadRange(String path,long offset,long length) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(url(path)).openConnection();
+        c.setRequestProperty("Authorization",Http.basic(a.username,a.password));
+        if(offset>0||length>=0)c.setRequestProperty("Range","bytes="+offset+"-"+(length>=0?offset+length-1:""));
+        c.setConnectTimeout(30000); c.setReadTimeout(300000);
+        if(c.getResponseCode()>=400) throw new Exception("Stream failed: "+c.getResponseCode());
+        InputStream in=c.getInputStream();
+        if(c.getResponseCode()==200&&offset>0){ long sk=0; while(sk<offset){long n=in.skip(offset-sk); if(n<=0){if(in.read()<0)break;n=1;} sk+=n;} }
+        return in;
+    }
+    public void rename(String path,String newName) throws Exception {
+        String dest=Remote.join(Remote.parent(path),newName);
+        Http.Resp r=Http.req("MOVE",url(path),Http.h("Authorization",
+            Http.basic(a.username,a.password),"Destination",url(dest),"Overwrite","F"),null,null);
+        if(r.code>=400) throw new Exception("Rename failed: "+r.code);
+    }
+    public byte[] thumbnail(Entry e,int px) throws Exception {
+        if(!(a.provider.equals("Nextcloud")||a.provider.equals("ownCloud"))||e.dir) return null;
+        // Nextcloud preview endpoint (server may disable it -> null, icon shown)
+        String root=base.replaceFirst("/remote\\.php/.*","");
+        String u=root+"/index.php/core/preview.png?file="+Http.enc(e.path)
+            +"&x="+px+"&y="+px+"&a=1";
+        HttpURLConnection c=(HttpURLConnection)new URL(u).openConnection();
+        c.setRequestProperty("Authorization",Http.basic(a.username,a.password));
+        c.setConnectTimeout(15000); c.setReadTimeout(30000);
+        if(c.getResponseCode()>=400) return null;
+        try(InputStream in=c.getInputStream()){ return Http.readAll(in); }
+    }
     public long[] quota() throws Exception {
         Http.Resp r=propfind("/",0);
         String used=tag(r.body,"quota-used-bytes"), avail=tag(r.body,"quota-available-bytes");

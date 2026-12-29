@@ -224,7 +224,7 @@ public class CloudRemote implements Remote {
         String pid=folder.equals("/")?"root":driveId(folder);
         List<Entry> out=new ArrayList<>(); String page=null;
         do{
-            String url="https://www.googleapis.com/drive/v3/files?pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&q="
+            String url="https://www.googleapis.com/drive/v3/files?pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink,hasThumbnail,md5Checksum,starred,shared,owners(displayName,emailAddress))&q="
                 +Http.enc("'"+pid+"' in parents and trashed=false");
             if(page!=null) url+="&pageToken="+Http.enc(page);
             JSONObject o=call("GET",url,null);
@@ -237,7 +237,15 @@ public class CloudRemote implements Remote {
                 for(Entry old:out) if(old.path.equals(p)){ dup=true; break; }
                 if(dup) continue; // duplicate name in Drive: keep first, ignore copies
                 idCache.put(p,x.getString("id"));
-                out.add(new Entry(p,dir,x.optLong("size"),parseDate(x.optString("modifiedTime"))));
+                Entry en=new Entry(p,dir,x.optLong("size"),parseDate(x.optString("modifiedTime")));
+                en.id=x.optString("id"); en.mime=x.optString("mimeType");
+                en.thumbUrl=x.optString("thumbnailLink"); en.hash=x.optString("md5Checksum");
+                en.created=parseDate(x.optString("createdTime"));
+                en.starred=x.optBoolean("starred"); en.shared=x.optBoolean("shared");
+                JSONArray ow=x.optJSONArray("owners");
+                if(ow!=null&&ow.length()>0) en.owner=ow.getJSONObject(0).optString("displayName",
+                    ow.getJSONObject(0).optString("emailAddress"));
+                out.add(en);
             }
             page=o.optString("nextPageToken",null);
         }while(page!=null&&!page.isEmpty());
@@ -252,7 +260,7 @@ public class CloudRemote implements Remote {
     }
     private List<Entry> oneList(String folder) throws Exception {
         List<Entry> out=new ArrayList<>();
-        String url=oneUrl(folder,"/children")+"?$top=999&$select=name,size,lastModifiedDateTime,folder,file";
+        String url=oneUrl(folder,"/children")+"?$top=999&$expand=thumbnails&$select=id,name,size,lastModifiedDateTime,createdDateTime,folder,file,@microsoft.graph.downloadUrl";
         while(url!=null){
             JSONObject o=call("GET",url,null);
             JSONArray v=o.optJSONArray("value");
@@ -262,6 +270,16 @@ public class CloudRemote implements Remote {
                     x.optLong("size"),parseDate(x.optString("lastModifiedDateTime")));
                 JSONObject facet=x.optJSONObject("folder");
                 if(facet!=null) en.childCount=facet.optInt("childCount",-1);
+                en.id=x.optString("id"); en.created=parseDate(x.optString("createdDateTime"));
+                en.downloadUrl=x.optString("@microsoft.graph.downloadUrl");
+                JSONObject file=x.optJSONObject("file");
+                if(file!=null){ en.mime=file.optString("mimeType");
+                    JSONObject h=file.optJSONObject("hashes");
+                    if(h!=null) en.hash=h.optString("sha1Hash",h.optString("quickXorHash")); }
+                JSONArray th=x.optJSONArray("thumbnails");
+                if(th!=null&&th.length()>0){ JSONObject t=th.getJSONObject(0);
+                    JSONObject med=t.optJSONObject("medium"); if(med==null)med=t.optJSONObject("small");
+                    if(med!=null) en.thumbUrl=med.optString("url"); }
                 out.add(en);
             }
             url=o.has("@odata.nextLink")?o.getString("@odata.nextLink"):null;
@@ -277,8 +295,10 @@ public class CloudRemote implements Remote {
             JSONArray e=o.optJSONArray("entries");
             if(e!=null) for(int i=0;i<e.length();i++){
                 JSONObject x=e.getJSONObject(i);
-                out.add(new Entry(x.optString("path_display",Remote.join(folder,x.getString("name"))),
-                    "folder".equals(x.optString(".tag")),x.optLong("size"),parseDate(x.optString("server_modified"))));
+                Entry en=new Entry(x.optString("path_display",Remote.join(folder,x.getString("name"))),
+                    "folder".equals(x.optString(".tag")),x.optLong("size"),parseDate(x.optString("server_modified")));
+                en.id=x.optString("id"); en.hash=x.optString("content_hash");
+                en.shared=x.has("sharing_info"); out.add(en);
             }
             if(!o.optBoolean("has_more")) break;
             JSONObject b=new JSONObject(); b.put("cursor",o.getString("cursor"));
@@ -298,7 +318,7 @@ public class CloudRemote implements Remote {
         List<Entry> out=new ArrayList<>(); int offset=0;
         while(true){
             JSONObject o=call("GET","https://api.box.com/2.0/folders/"+id
-                +"/items?limit=1000&offset="+offset+"&fields=name,type,size,modified_at",null);
+                +"/items?limit=1000&offset="+offset+"&fields=name,type,size,modified_at,created_at,owned_by,sha1",null);
             JSONArray e=o.optJSONArray("entries");
             if(e==null||e.length()==0) break;
             for(int i=0;i<e.length();i++){
@@ -309,6 +329,10 @@ public class CloudRemote implements Remote {
                     x.optLong("size"),parseDate(x.optString("modified_at")));
                 JSONObject coll=x.optJSONObject("item_collection");
                 if(coll!=null) en.childCount=coll.optInt("total_count",-1);
+                en.id=x.optString("id"); en.hash=x.optString("sha1");
+                en.created=parseDate(x.optString("created_at"));
+                JSONObject ow=x.optJSONObject("owned_by");
+                if(ow!=null) en.owner=ow.optString("name",ow.optString("login"));
                 out.add(en);
             }
             offset+=e.length(); if(offset>=o.optInt("total_count",offset)) break;
@@ -325,13 +349,16 @@ public class CloudRemote implements Remote {
                 x.optLong("size"),parseDate(x.optString("modified")));
             JSONArray inner=x.optJSONArray("contents");
             if(inner!=null) en.childCount=inner.length();
+            en.id=x.optString("fileid",x.optString("folderid"));
+            en.created=parseDate(x.optString("created"));
+            if(x.optBoolean("thumb")) en.thumbUrl="pcloud-thumb:"+en.path;
             out.add(en);
         }
         return out;
     }
     private List<Entry> yandexList(String folder) throws Exception {
         JSONObject o;
-        try{ o=call("GET","https://cloud-api.yandex.net/v1/disk/resources?limit=1000&path="
+        try{ o=call("GET","https://cloud-api.yandex.net/v1/disk/resources?limit=1000&preview_size=320x320&path="
             +Http.enc("disk:"+folder),null); }
         catch(Exception e){ if(e.getMessage().contains("404")) return new ArrayList<>(); throw e; }
         List<Entry> out=new ArrayList<>();
@@ -342,6 +369,9 @@ public class CloudRemote implements Remote {
                 x.optLong("size"),parseDate(x.optString("modified")));
             JSONObject emb=x.optJSONObject("_embedded");
             if(emb!=null) en.childCount=emb.optInt("total",-1);
+            en.mime=x.optString("mime_type"); en.hash=x.optString("md5");
+            en.created=parseDate(x.optString("created"));
+            en.thumbUrl=x.optString("preview"); en.shared=!x.optString("public_url").isEmpty();
             out.add(en);
         }
         return out;
@@ -669,6 +699,132 @@ public class CloudRemote implements Remote {
         idCache.remove(path); knownDirs.remove(path);
         List<Entry> pl=listCache.get(Remote.parent(path));
         if(pl!=null) pl.removeIf(e->e.path.equals(path));
+    }
+    // ---------- Gallery: range / thumbnail / rename ----------
+    public boolean supportsRange(){ return true; }
+    private InputStream streamRange(String url,long offset,long length,boolean auth) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+        if(auth) c.setRequestProperty("Authorization","Bearer "+tok());
+        if(offset>0||length>=0) c.setRequestProperty("Range","bytes="+offset+"-"
+            +(length>=0?(offset+length-1):""));
+        c.setConnectTimeout(30000); c.setReadTimeout(300000); c.setInstanceFollowRedirects(true);
+        int code=c.getResponseCode();
+        if(code>=400) throw new Exception(a.provider+" stream failed: "+code);
+        InputStream in=c.getInputStream();
+        if(code==200&&offset>0){ // server ignored Range: skip locally
+            long sk=0; while(sk<offset){ long n=in.skip(offset-sk); if(n<=0){if(in.read()<0)break;n=1;} sk+=n; }
+        }
+        return in;
+    }
+    private String tempLink(String path) throws Exception {
+        switch(a.provider){
+            case "Dropbox": {
+                JSONObject o=call("POST","https://api.dropboxapi.com/2/files/get_temporary_link",
+                    new JSONObject().put("path",path));
+                return o.getString("link"); }
+            case "pCloud": {
+                JSONObject o=call("GET","https://api.pcloud.com/getfilelink?path="+Http.enc(path),null);
+                return "https://"+o.getJSONArray("hosts").getString(0)+o.getString("path"); }
+            case "Yandex.Disk": {
+                JSONObject o=call("GET","https://cloud-api.yandex.net/v1/disk/resources/download?path="
+                    +Http.enc("disk:"+path),null);
+                return o.getString("href"); }
+            case "OneDrive": {
+                JSONObject o=call("GET",oneUrl(path,"")+"?$select=@microsoft.graph.downloadUrl",null);
+                return o.optString("@microsoft.graph.downloadUrl"); }
+        }
+        return null;
+    }
+    public InputStream downloadRange(String path,long offset,long length) throws Exception {
+        switch(a.provider){
+            case "Google Drive":
+                return streamRange("https://www.googleapis.com/drive/v3/files/"
+                    +driveId(path)+"?alt=media",offset,length,true);
+            case "Box":
+                return streamRange("https://api.box.com/2.0/files/"+boxId(path)+"/content",
+                    offset,length,true);
+            case "OneDrive": case "Dropbox": case "pCloud": case "Yandex.Disk": {
+                String link=tempLink(path);
+                if(link!=null&&!link.isEmpty()) return streamRange(link,offset,length,false);
+                return Remote.super.downloadRange(path,offset,length);
+            }
+        }
+        return Remote.super.downloadRange(path,offset,length);
+    }
+    public byte[] thumbnail(Entry e,int px) throws Exception {
+        String url=e.thumbUrl;
+        if(a.provider.equals("pCloud")&&url!=null&&url.startsWith("pcloud-thumb:")){
+            JSONObject o=call("GET","https://api.pcloud.com/getthumblink?path="
+                +Http.enc(e.path)+"&size="+px+"x"+px,null);
+            JSONArray hosts=o.optJSONArray("hosts");
+            if(hosts==null||hosts.length()==0) return null;
+            url="https://"+hosts.getString(0)+o.optString("path");
+        } else if(a.provider.equals("Dropbox")){
+            // Images only via API; video posters fall back to type icon.
+            String n=e.name().toLowerCase(Locale.US);
+            if(!(n.endsWith(".jpg")||n.endsWith(".jpeg")||n.endsWith(".png")
+                ||n.endsWith(".gif")||n.endsWith(".bmp")||n.endsWith(".tiff"))) return null;
+            HttpURLConnection c=(HttpURLConnection)new URL(
+                "https://content.dropboxapi.com/2/files/get_thumbnail_v2").openConnection();
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setRequestProperty("Authorization","Bearer "+tok());
+            JSONObject arg=new JSONObject();
+            arg.put("resource",new JSONObject().put(".tag","path").put("path",e.path));
+            arg.put("format",new JSONObject().put(".tag","jpeg"));
+            arg.put("size",new JSONObject().put(".tag",px<=256?"w256h256":"w640h480"));
+            c.setRequestProperty("Dropbox-API-Arg",arg.toString());
+            c.setConnectTimeout(20000); c.setReadTimeout(60000);
+            c.getOutputStream().close();
+            if(c.getResponseCode()>=400) return null;
+            try(InputStream in=c.getInputStream()){ return Http.readAll(in); }
+        } else if(a.provider.equals("Box")&&!e.dir){
+            url="https://api.box.com/2.0/files/"+boxId(e.path)
+                +"/thumbnail.png?min_width="+px+"&min_height="+px;
+        }
+        if(url==null||url.isEmpty()) return null;
+        // Drive thumbnailLink may need auth; others are pre-signed. Bearer is
+        // harmless on Google hosts, omitted elsewhere to avoid leaking token.
+        boolean auth=url.contains("googleapis.com")||url.contains("googleusercontent.com")
+            ||url.contains("api.box.com");
+        try(InputStream in=streamRange(url,0,-1,auth)){ return Http.readAll(in); }
+    }
+    public void rename(String path,String newName) throws Exception {
+        String dest=Remote.join(Remote.parent(path),newName);
+        switch(a.provider){
+            case "Google Drive":
+                call("PATCH","https://www.googleapis.com/drive/v3/files/"+driveId(path)
+                    +"?supportsAllDrives=true",new JSONObject().put("name",newName)); break;
+            case "OneDrive":
+                call("PATCH",oneUrl(path,""),new JSONObject().put("name",newName)); break;
+            case "Dropbox": {
+                JSONObject b=new JSONObject(); b.put("from_path",path); b.put("to_path",dest);
+                call("POST","https://api.dropboxapi.com/2/files/move_v2",b); break; }
+            case "Box": {
+                String kind=isDirCached(path)?"folders/":"files/";
+                try{ call("PUT","https://api.box.com/2.0/"+kind+boxId(path),
+                    new JSONObject().put("name",newName)); }
+                catch(Exception e){ String alt=kind.equals("files/")?"folders/":"files/";
+                    call("PUT","https://api.box.com/2.0/"+alt+boxId(path),
+                        new JSONObject().put("name",newName)); }
+                break; }
+            case "pCloud":
+                try{ call("GET","https://api.pcloud.com/renamefile?path="+Http.enc(path)
+                    +"&topath="+Http.enc(dest),null); }
+                catch(Exception e){ call("GET","https://api.pcloud.com/renamefolder?path="
+                    +Http.enc(path)+"&topath="+Http.enc(dest),null); }
+                break;
+            case "Yandex.Disk":
+                call("POST","https://cloud-api.yandex.net/v1/disk/resources/move?from="
+                    +Http.enc("disk:"+path)+"&path="+Http.enc("disk:"+dest),null); break;
+            default: throw new Exception("Rename not supported for "+a.provider);
+        }
+        String id=idCache.remove(path); if(id!=null) idCache.put(dest,id);
+        listCache.remove(Remote.parent(path));
+    }
+    private boolean isDirCached(String path){
+        List<Entry> pl=listCache.get(Remote.parent(path));
+        if(pl!=null) for(Entry e:pl) if(e.path.equals(path)) return e.dir;
+        return false;
     }
     public long[] quota() throws Exception {
         switch(a.provider){

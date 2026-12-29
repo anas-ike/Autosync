@@ -64,6 +64,20 @@ public class SftpRemote implements Remote {
             try{ sftp.rmdir(abs(path)); }catch(SftpException ignored){}
         } else sftp.rm(abs(path));
     }
+    public boolean supportsRange(){ return true; }
+    public InputStream downloadRange(String path,long offset,long length) throws Exception {
+        // JSch get with skip offset = true random access read
+        InputStream in=sftp.get(abs(path),null,offset);
+        if(length<0) return in;
+        return new FilterInputStream(in){ long left=length;
+            public int read() throws IOException { if(left--<=0)return -1; return super.read(); }
+            public int read(byte[] b,int o,int l) throws IOException {
+                if(left<=0)return -1; int n=super.read(b,o,(int)Math.min(l,left));
+                if(n>0)left-=n; return n; } };
+    }
+    public void rename(String path,String newName) throws Exception {
+        sftp.rename(abs(path),abs(Remote.join(Remote.parent(path),newName)));
+    }
     public long[] quota(){
         try{
             SftpStatVFS v=sftp.statVFS(abs("/"));

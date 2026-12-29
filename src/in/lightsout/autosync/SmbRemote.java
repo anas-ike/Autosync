@@ -66,6 +66,23 @@ public class SmbRemote implements Remote {
     public void delete(String path,boolean dir) throws Exception {
         SmbFile f=file(path); if(f.exists()) f.delete();
     }
+    public boolean supportsRange(){ return true; }
+    public InputStream downloadRange(String path,long offset,long length) throws Exception {
+        jcifs.smb.SmbRandomAccessFile raf=new jcifs.smb.SmbRandomAccessFile(file(path),"r");
+        raf.seek(offset);
+        return new FilterInputStream(new java.io.InputStream(){
+            public int read() throws IOException { return raf.read(); }
+            public int read(byte[] b,int o,int l) throws IOException { return raf.read(b,o,l); }
+            public void close() throws IOException { raf.close(); }
+        }){ long left=length;
+            public int read() throws IOException { if(length>=0&&left--<=0)return -1; return super.read(); }
+            public int read(byte[] b,int o,int l) throws IOException {
+                if(length>=0){ if(left<=0)return -1; l=(int)Math.min(l,left); }
+                int n=super.read(b,o,l); if(n>0&&length>=0)left-=n; return n; } };
+    }
+    public void rename(String path,String newName) throws Exception {
+        file(path).renameTo(file(Remote.join(Remote.parent(path),newName)));
+    }
     public long[] quota(){
         try{ SmbFile f=file("/");
             long total=f.getDiskFreeSpace(); // jcifs reports free space of share

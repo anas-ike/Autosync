@@ -162,6 +162,24 @@ public class FtpRemote implements Remote {
             if(c>=400&&c!=550) throw new Exception("FTP delete failed: "+c);
         }
     }
+    public boolean supportsRange(){ return true; }
+    public InputStream downloadRange(String path,long offset,long length) throws Exception {
+        if(offset>0){ int rc=cmdCode("REST "+offset);
+            if(rc>=400) return Remote.super.downloadRange(path,offset,length); }
+        InputStream in=download(path);
+        if(length<0) return in;
+        return new FilterInputStream(in){ long left=length;
+            public int read() throws IOException { if(left--<=0)return -1; return super.read(); }
+            public int read(byte[] b,int o,int l) throws IOException {
+                if(left<=0)return -1; int n=super.read(b,o,(int)Math.min(l,left));
+                if(n>0)left-=n; return n; } };
+    }
+    public void rename(String path,String newName) throws Exception {
+        int c=cmdCode("RNFR "+abs(path));
+        if(c>=400) throw new Exception("FTP rename failed: "+c);
+        c=cmdCode("RNTO "+abs(Remote.join(Remote.parent(path),newName)));
+        if(c>=400) throw new Exception("FTP rename failed: "+c);
+    }
     public long[] quota(){ return null; }
     public String accountInfo(){ return a.username+" @ "+a.server; }
     public void close(){ try{ cmdCode("QUIT"); sock.close(); }catch(Exception ignored){} }

@@ -1,7 +1,7 @@
 package in.lightsout.autosync;
 
 import org.json.JSONObject;
-import java.util.UUID;
+import java.util.*;
 
 public class Models {
     public static final String[] PROVIDERS = {
@@ -78,6 +78,32 @@ public class Models {
             p.selectByName=o.optBoolean("selectByName");p.useDefaults=o.optBoolean("useDefaults",true);
             p.enabled=o.optBoolean("enabled",true);
             p.includePatterns=o.optString("includePatterns");p.excludePatterns=o.optString("excludePatterns");
+            return p;
+        }
+    }
+
+    /** Backup pool: one device folder -> ordered same-provider accounts.
+        Whole files fill account 1, overflow to next. Manifest replicated
+        to every pool account so preview survives local set deletion. */
+    public static class Pool {
+        public String id=UUID.randomUUID().toString(), name="", provider="";
+        public String localUri="", localName="";
+        public List<String> accountIds=new ArrayList<>();
+        public boolean enabled=true; public long lastBackup=0;
+        public JSONObject toJson() throws Exception {
+            JSONObject o=new JSONObject();
+            o.put("id",id);o.put("name",name);o.put("provider",provider);
+            o.put("localUri",localUri);o.put("localName",localName);
+            o.put("accountIds",new org.json.JSONArray(accountIds));
+            o.put("enabled",enabled);o.put("lastBackup",lastBackup); return o;
+        }
+        public static Pool fromJson(JSONObject o){
+            Pool p=new Pool(); p.id=o.optString("id",p.id);p.name=o.optString("name");
+            p.provider=o.optString("provider");p.localUri=o.optString("localUri");
+            p.localName=o.optString("localName");p.enabled=o.optBoolean("enabled",true);
+            p.lastBackup=o.optLong("lastBackup");
+            org.json.JSONArray a=o.optJSONArray("accountIds");
+            if(a!=null) for(int i=0;i<a.length();i++) p.accountIds.add(a.optString(i));
             return p;
         }
     }

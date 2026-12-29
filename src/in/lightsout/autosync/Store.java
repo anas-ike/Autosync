@@ -50,6 +50,23 @@ public class Store {
         for(int i=0;i<l.size();i++) if(l.get(i).id.equals(p.id)){ l.set(i,p); found=true; }
         if(!found) l.add(p); savePairs(l);
     }
+    public List<Models.Pool> pools(){
+        List<Models.Pool> out=new ArrayList<>();
+        try{ JSONArray a=new JSONArray(sp.getString("pools","[]"));
+            for(int i=0;i<a.length();i++) out.add(Models.Pool.fromJson(a.getJSONObject(i)));
+        }catch(Exception ignored){}
+        return out;
+    }
+    public void savePools(List<Models.Pool> list){
+        try{ JSONArray a=new JSONArray(); for(Models.Pool x:list) a.put(x.toJson());
+            sp.edit().putString("pools",a.toString()).apply();
+        }catch(Exception ignored){}
+    }
+    public void upsertPool(Models.Pool p){
+        List<Models.Pool> l=pools(); boolean f=false;
+        for(int i=0;i<l.size();i++) if(l.get(i).id.equals(p.id)){l.set(i,p);f=true;}
+        if(!f)l.add(p); savePools(l);
+    }
     public Models.Settings settings(){
         try{ return Models.Settings.fromJson(new JSONObject(sp.getString("settings","{}"))); }
         catch(Exception e){ return new Models.Settings(); }

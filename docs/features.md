@@ -15,3 +15,10 @@
 | **Design** | Earthy Minimal: deep green/sage/sand/terracotta on cream light, deep-green dark, System/Light/Dark, liquid squash toggles, swipe tabs |
 
 Screenshots: coming soon — real device shots only, no mockups.
+
+
+## Gallery (preview branch, 1.1.0-preview)
+- Gallery tab: connected clouds, multiple accounts per provider, unified gallery, folder/file browse with counts, search, grid/list, cached thumbnails.
+- File ⋮: preview, download, rename, details, hold-to-delete.
+- Viewer: swipe next/prev, idle-hiding controls, tap fullscreen, range-streaming video/audio with disk chunk cache.
+- Backup pools: one device folder across same-provider accounts (fill → overflow), manifest replicated to every pool account, unified backup gallery, preview survives deleting the local set, download-all restore.

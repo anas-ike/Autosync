@@ -73,6 +73,23 @@ public class SafRemote implements Remote {
         targets.sort((x,y)->y.rel.length()-x.rel.length());
         for(LocalTree.Node n:targets) tree.delete(n);
     }
+    public boolean supportsRange(){ return true; }
+    public InputStream downloadRange(String path,long offset,long length) throws Exception {
+        LocalTree.Node n=nodes().get(Remote.norm(path));
+        if(n==null||n.dir) throw new Exception("Not found: "+path);
+        InputStream in=tree.openRange(n,offset);
+        if(length<0) return in;
+        return new java.io.FilterInputStream(in){ long left=length;
+            public int read() throws java.io.IOException { if(left--<=0)return -1; return super.read(); }
+            public int read(byte[] b,int o,int l) throws java.io.IOException {
+                if(left<=0)return -1; int n2=super.read(b,o,(int)Math.min(l,left));
+                if(n2>0)left-=n2; return n2; } };
+    }
+    public void rename(String path,String newName) throws Exception {
+        LocalTree.Node n=nodes().get(Remote.norm(path));
+        if(n==null) throw new Exception("Not found: "+path);
+        tree.rename(n,newName);
+    }
     public long[] quota(){ return null; } // system picker does not report Drive quota
     public String accountInfo(){
         return "Google Drive"+(account.name.isEmpty()?"":" — "+account.name)+" (system picker)";

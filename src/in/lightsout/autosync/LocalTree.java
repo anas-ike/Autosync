@@ -47,6 +47,21 @@ public class LocalTree {
             }
         }catch(Exception ignored){}
     }
+    public InputStream openRange(Node n,long offset) throws Exception {
+        android.os.ParcelFileDescriptor pfd=ctx.getContentResolver()
+            .openFileDescriptor(docUri(n.docId),"r");
+        if(pfd==null) throw new Exception("Cannot open "+n.rel);
+        java.io.FileInputStream in=new java.io.FileInputStream(pfd.getFileDescriptor());
+        if(offset>0) in.getChannel().position(offset);
+        return in;
+    }
+    public void rename(Node n,String newName) throws Exception {
+        Uri out=DocumentsContract.renameDocument(ctx.getContentResolver(),docUri(n.docId),newName);
+        if(out==null) throw new Exception("Rename failed");
+        byRel.remove(n.rel); n.name=newName;
+        n.rel=Remote.join(Remote.parent(n.rel),newName);
+        n.docId=DocumentsContract.getDocumentId(out); byRel.put(n.rel,n);
+    }
     public InputStream open(Node n) throws Exception {
         InputStream in=ctx.getContentResolver().openInputStream(docUri(n.docId));
         if(in==null) throw new Exception("Cannot open "+n.rel);

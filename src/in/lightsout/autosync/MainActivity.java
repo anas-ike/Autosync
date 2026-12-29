@@ -44,19 +44,19 @@ public class MainActivity extends Activity {
         }
     }
     private int enterIndex=0;
-    private Store store; private LinearLayout root, content;
+    Store store; private LinearLayout root; LinearLayout content; Gallery gallery;
     // Swipe pager: one page per tab, manual drag-follow/snap (Ui.Pager).
-    static final String[] TABS={"Home","Activity","Folders","More"};
+    static final String[] TABS={"Home","Gallery","Activity","Folders","More"};
     private Ui.Pager pager;
-    private final LinearLayout[] pageContent=new LinearLayout[4];
-    private final View[] pageRoot=new View[4];
-    private final boolean[] pageDirty={true,true,true,true};
+    private final LinearLayout[] pageContent=new LinearLayout[5];
+    private final View[] pageRoot=new View[5];
+    private final boolean[] pageDirty={true,true,true,true,true};
     private int tabIndex=0; private boolean subScreen=false;
     private float navProgress=0f;
     private View navIndicator; private FrameLayout navPill;
-    private final Ui.IconView[] navIcons=new Ui.IconView[4];
-    private final TextView[] navLabels=new TextView[4];
-    private final View[] navDots=new View[4];
+    private final Ui.IconView[] navIcons=new Ui.IconView[5];
+    private final TextView[] navLabels=new TextView[5];
+    private final View[] navDots=new View[5];
     private int activityFilter=0;
     static final String[] FILTERS={"All","Uploaded","Downloaded","Skipped","Errors"};
     private String activityDate=null; // null=all, TODAY/YESTERDAY/LAST7 or "dd MMM"
@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
 
     protected void onCreate(Bundle b){
         super.onCreate(b);
-        store=new Store(this);
+        store=new Store(this); gallery=new Gallery(this);
         applyTheme();
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(Ui.ambientBg());
@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
             page.setOrientation(LinearLayout.VERTICAL);
             page.setPadding(dp(18),dp(6),dp(18),dp(24)); // preview screen padding
             pageContent[i]=page;
-            if(i==1){ // Activity: fixed header/actions, own scrolling list
+            if(i==2){ // Activity: fixed header/actions, own scrolling list
                 pageRoot[i]=page;
             } else {
                 ScrollView scroll=new ScrollView(this);
@@ -532,7 +532,7 @@ public class MainActivity extends Activity {
         indLp.gravity=Gravity.CENTER_VERTICAL;
         navPill.addView(navIndicator,indLp);
         LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
-        int[] kinds={Ui.IconView.OVERVIEW,Ui.IconView.ACTIVITY,
+        int[] kinds={Ui.IconView.OVERVIEW,Ui.IconView.PHOTO,Ui.IconView.ACTIVITY,
             Ui.IconView.FOLDER,Ui.IconView.MORE};
         for(int i=0;i<TABS.length;i++){
             final int idx=i;
@@ -607,9 +607,10 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         boolean prevSuppress=suppressEnter; suppressEnter=quiet;
         switch(index){
-            case 1: activityScreen(); break;
-            case 2: foldersScreen(); break;
-            case 3: moreScreen(); break;
+            case 1: gallery.screen(content); break;
+            case 2: activityScreen(); break;
+            case 3: foldersScreen(); break;
+            case 4: moreScreen(); break;
             default: homeScreen();
         }
         suppressEnter=prevSuppress;
@@ -1045,6 +1046,33 @@ public class MainActivity extends Activity {
         mlp.leftMargin=dp(10); heroActions.addView(manage,mlp);
         hero.addView(heroActions);
         content.addView(hero);
+        // Multi-account adaptive storage (same UI): per-account rows.
+        if(accounts.size()>1){
+            sectionRow("Accounts storage",accounts.size()+" accounts",null);
+            LinearLayout accCard=card();
+            int ai2=0;
+            for(Models.Account a:accounts){
+                final Models.Account acc=a;
+                long[] q=quotaOf(st,a);
+                LinearLayout r=new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+                r.setGravity(Gravity.CENTER_VERTICAL);
+                if(ai2>0) r.setPadding(0,dp(12),0,0);
+                r.addView(iconTile(Ui.IconView.CLOUD,Ui.accentTextAt(ai2),Ui.tintAt(ai2),42,22,14));
+                LinearLayout who=new LinearLayout(this); who.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams wlp=new LinearLayout.LayoutParams(0,-2,1f);
+                wlp.leftMargin=dp(12); who.setLayoutParams(wlp);
+                who.addView(text(a.provider,15,TEXT,true));
+                who.addView(text(maskEmail(a.label())+" · "
+                    +(q[0]>=0?fmtBytes(q[0])+(q[1]>0?" of "+fmtBytes(q[1]):" used"):"quota unknown"),
+                    12,MUTED,false));
+                if(q[0]>=0&&q[1]>0) who.addView(gallery.bar((float)q[0]/q[1],Ui.TERRA));
+                r.addView(who);
+                r.setOnClickListener(v->{ gallery.browseAccount=acc; gallery.browsePath="/";
+                    gallery.mode="browse"; show("Gallery"); gallery.loadBrowse(); });
+                accCard.addView(r); ai2++;
+            }
+            content.addView(accCard);
+        }
 
         // ---- Categories (real counts from snapshots) ----
         sectionRow("Categories","4 kinds",null);
@@ -1330,7 +1358,7 @@ public class MainActivity extends Activity {
             chip.setContentDescription("Filter: "+chipLabels[i]);
             Ui.pressable(chip);
             chip.setOnClickListener(v->{ activityFilter=f;
-                expandedDays.clear(); collapsedDays.clear(); buildPage(1); });
+                expandedDays.clear(); collapsedDays.clear(); buildPage(2); });
             LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-2,-2);
             if(i>0) clp.leftMargin=dp(8);
             chips.addView(chip,clp);
@@ -1511,7 +1539,7 @@ public class MainActivity extends Activity {
             ?"Show exclusions":"Hide exclusions",curSet.hideExclusions);
         hideOpt.setOnClickListener(v->{
             Models.Settings ns=store.settings(); ns.hideExclusions=!ns.hideExclusions;
-            store.saveSettings(ns); buildPage(1);
+            store.saveSettings(ns); buildPage(2);
         });
         body.addView(hideOpt);
         TextView clearOpt=filterOption("Clear history",false);
@@ -1524,9 +1552,9 @@ public class MainActivity extends Activity {
             new String[]{"Reset","Show results"},new boolean[]{false,true},
             new Runnable[]{
                 ()->{ activityFilter=0; activityDate=null;
-                    expandedDays.clear(); collapsedDays.clear(); buildPage(1); },
+                    expandedDays.clear(); collapsedDays.clear(); buildPage(2); },
                 ()->{ activityFilter=selType[0]; activityDate=selDate[0];
-                    expandedDays.clear(); collapsedDays.clear(); buildPage(1); }
+                    expandedDays.clear(); collapsedDays.clear(); buildPage(2); }
             }).show();
     }
     TextView filterOption(String label,boolean selected){
@@ -3266,7 +3294,7 @@ public class MainActivity extends Activity {
         vwho.addView(text("Version",15,TEXT,true));
         vwho.addView(text("Earthy Minimal",12,MUTED,true));
         vrow.addView(vwho,new LinearLayout.LayoutParams(0,-2,1f));
-        vrow.addView(pillView("1.0.0",Ui.TERRA_TINT,Ui.TERRA_TEXT));
+        vrow.addView(pillView("1.1.0-preview",Ui.TERRA_TINT,Ui.TERRA_TEXT));
         about.addView(vrow);
         content.addView(about);
     }
@@ -3342,7 +3370,7 @@ public class MainActivity extends Activity {
                 if(q!=null) st.put("quota_"+a.id,q[0]+":"+q[1]);
                 store.saveStatus(st);
                 runOnUiThread(()->{ toast("Connected: "+info); pageDirty[0]=true;
-                    if(tab.equals("More")) show("More"); else pageDirty[3]=true; });
+                    if(tab.equals("More")) show("More"); else pageDirty[4]=true; });
             }catch(Exception e){
                 runOnUiThread(()->toast("Failed: "+e.getMessage()));
             } finally { if(r!=null) r.close(); }
@@ -3622,6 +3650,7 @@ public class MainActivity extends Activity {
         }
         if(result!=RESULT_OK||data==null||data.getData()==null) return;
         Uri uri=data.getData();
+        if(gallery!=null&&gallery.handleActivityResult(request,uri)) return;
         if(request==REQ_PROFILE){
             new Thread(()->{
                 try(InputStream in=getContentResolver().openInputStream(uri)){
